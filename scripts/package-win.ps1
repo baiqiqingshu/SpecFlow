@@ -54,7 +54,8 @@ $files = @('install-sf.cmd','install-sf.mjs','server.mjs','cli.mjs','demo.mjs','
     'docs/内网安装.md','docs/usage.md','docs/demo.md','.agents/skills/sf/SKILL.md',
     'core/context.mjs','core/dispatch.mjs','core/git.mjs','core/model.mjs',
     'web/index.html','web/main.mjs','web/entities.mjs','web/docs.mjs','web/cases.mjs','web/editor.mjs',
-    'web/main.css','web/entities.css','web/docs.css','web/cases.css')
+    'web/help.mjs','web/issues.mjs',
+    'web/main.css','web/entities.css','web/docs.css','web/cases.css','web/issues.css')
 foreach ($flow in (Get-Content -Raw -Encoding UTF8 -LiteralPath (Get-Source 'workflows.json') | ConvertFrom-Json)) {
     if ($flow.id -notmatch '^[a-z0-9-]+$') { throw 'Invalid workflow id' }
     $files += ".agents/skills/sf/references/$($flow.id).md"
