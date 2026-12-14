@@ -1,0 +1,66 @@
+import {lstatSync,mkdirSync,writeFileSync} from 'node:fs'
+import {resolve} from 'node:path'
+import {dispatch} from './core/dispatch.mjs'
+
+const root=resolve('.local/demo-repo')
+const config='.local/git.json'
+const branch='users/demo/booking'
+const stat=path=>lstatSync(path,{throwIfNoEntry:false})
+
+function demo(){
+  const local=stat('.local')
+  if(local && !local.isDirectory()) throw Error('.local 必须是普通目录')
+  if(stat(config)) throw Error('已有 .local/git.json，拒绝覆盖当前配置')
+  if(stat(root)) throw Error(`示例目录已存在，拒绝覆盖：${root}`)
+  if(!local) mkdirSync('.local')
+  mkdirSync(root)
+  writeFileSync(config,JSON.stringify({root:'',users:{}}),{flag:'wx',mode:0o600})
+  const initial=dispatch('init',{root,user:'demo'})
+  let {head}=dispatch('create',{branch,head:initial.head})
+  function save(data){
+    const result=dispatch('mutate',{...data,head})
+    head=result.head
+    return result.item
+  }
+  const add=item=>save({op:'upsert',item})
+  const project=add({type:'project',code:'ROOM',title:'园区会议室预约平台'})
+  const ir=add({type:'ir',code:'IR-001',title:'员工能在会前锁定空闲会议室，避免多人抢占'})
+  const sr=add({type:'sr',code:'SR-001',parent:ir.code,title:'按会议室和时间段检查预约冲突'})
+  const ar=add({type:'ar',code:'AR-001',parent:sr.code,projectIds:[project.code],title:'提交预约时拦截重叠时段，允许相邻场次',ac:[
+    {code:'AC-01',title:'空闲时段提交成功，日历新增一条已确认预约'},
+    {code:'AC-02',title:'同一会议室的预约重叠时提示时段冲突，原记录不变'},
+    {code:'AC-03',title:'上一场结束时间等于下一场开始时间时允许预约'}
+  ]})
+  const cases=[
+    {code:'TC-001',title:'预约空闲会议室',acIds:['AC-01'],steps:'选择明天全天空闲的海棠厅，提交 09:00 至 10:00 的预约。',expected:'显示预约成功，刷新日历后该时段仅有一条已确认记录。'},
+    {code:'TC-002',parentCase:'TC-001',title:'拒绝部分重叠的预约',acIds:['AC-02'],steps:'保留 TC-001 的预约，另一名员工提交同日海棠厅 09:30 至 10:30 的预约。',expected:'提示“时段冲突”，海棠厅仍只有原预约。'},
+    {code:'TC-003',parentCase:'TC-001',title:'允许前后场无缝衔接',acIds:['AC-03'],steps:'保留 TC-001 的预约，提交同日海棠厅 10:00 至 11:00 的预约。',expected:'提交成功，日历分别显示两场相邻的预约。'}
+  ]
+  for(const item of cases) add({type:'case',parent:ar.code,module:'会议室预约',...item})
+
+  function documents(owner,entries){
+    const dir=owner.path.slice(0,owner.path.lastIndexOf('/'))+(owner.type==='project'?'/spec':'')
+    for(const [name,title,body] of entries) save({op:'doc',path:`${dir}/${name}.md`,text:`# ${title}\n\n${body}\n`})
+  }
+  documents(project,[
+    ['index',project.title,'员工从日历选择会议室和时段。提交后以服务端确认结果为准，防止两人同时预订同一场地。'],
+    ['rules','时间约定','园区统一使用北京时间，精确到分钟。开始时间必须早于结束时间，区间含开始、不含结束。'],
+    ['business-rules','占用规则','仅同一会议室的已确认预约占用时段。取消后释放时段，不影响其他会议室。'],
+    ['architecture','预约链路','日历页 → 预约服务 → 预约库。服务端按会议室串行处理冲突检查与写入，提交成功后刷新日历。'],
+    ['database','数据库设计','预约表 booking 以 id 为主键，记录会议室编号、员工编号、起止时间和预约状态。按会议室编号、状态、开始时间建立联合索引，用于查询可能冲突的已确认预约。'],
+    ['features','员工预约','选择日期和会议室，填写起止时间后提交。发生冲突时保留表单，方便改选时段。'],
+    ['examples','海棠厅排期','已有 09:00 至 10:00 的预约时，09:30 开始的场次会冲突，10:00 开始的场次可以接续。'],
+    ['cases','验收用例',cases.map(c=>`- ${c.code} ${c.title}（${c.acIds.join('、')}${c.parentCase?`，上级：${c.parentCase}`:''}）`).join('\n')],
+    ['debt','待解决问题','热门会议室的提交请求可能排队，需记录锁等待时间并评估高峰期延迟。'],
+    ['evolution','后续计划','首期只支持单次预约。引入周期预约前，需先确定部分日期冲突时是否整批拒绝。']
+  ])
+  documents(ar,[
+    ['requirement',ar.title,`来源：${ir.code} → ${sr.code} → ${ar.code}\n\n## 验收条件\n\n`+ar.ac.map(a=>`- ${a.code} ${a.title}`).join('\n')],
+    ['design','冲突判定方案','在事务中锁定会议室，查询已确认预约。若新开始时间早于原结束时间，且新结束时间晚于原开始时间，则返回冲突；否则写入并提交。'],
+    ['delivery','验收操作','准备两个员工账号和一间空闲的海棠厅。先执行 TC-001，再分别以其结果为起点执行 TC-002 和 TC-003，核对提示与日历记录。'],
+    ['spec-delta','规范变更','将“同一时段不可重复预约”明确为“同一会议室的已确认预约不得重叠”，允许边界相接。']
+  ])
+  console.log(`已选中示例仓库：${root}\n个人分支：${branch}\n${project.title}：${ir.code} → ${sr.code} → ${ar.code}，共 ${cases.length} 条用例`)
+}
+
+try { demo() } catch(e) { console.error(e.message);process.exitCode=1 }

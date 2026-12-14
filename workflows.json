@@ -1,0 +1,195 @@
+[
+    {
+        "id":  "project",
+        "title":  "项目建档",
+        "stage":  "准备",
+        "inputs":  [
+
+                   ],
+        "output":  ""
+    },
+    {
+        "id":  "requirement",
+        "title":  "需求建模",
+        "stage":  "准备",
+        "inputs":  [
+
+                   ],
+        "output":  ""
+    },
+    {
+        "id":  "spec-init",
+        "title":  "初始化项目规范",
+        "stage":  "准备",
+        "inputs":  [
+
+                   ],
+        "output":  ""
+    },
+    {
+        "id":  "interview",
+        "title":  "需求访谈",
+        "stage":  "需求",
+        "inputs":  [
+                       "requirement.md"
+                   ],
+        "output":  "requirement.md"
+    },
+    {
+        "id":  "spec-check",
+        "title":  "规范核对",
+        "stage":  "需求",
+        "inputs":  [
+                       "requirement.md"
+                   ],
+        "output":  ""
+    },
+    {
+        "id":  "refine",
+        "title":  "需求细化",
+        "stage":  "需求",
+        "inputs":  [
+                       "requirement.md"
+                   ],
+        "output":  "requirement.md"
+    },
+    {
+        "id":  "ppt",
+        "title":  "评审演示",
+        "stage":  "评审",
+        "inputs":  [
+                       "requirement.md"
+                   ],
+        "output":  ""
+    },
+    {
+        "id":  "design",
+        "title":  "方案设计",
+        "stage":  "设计",
+        "inputs":  [
+                       "requirement.md"
+                   ],
+        "output":  "design.md"
+    },
+    {
+        "id":  "cases",
+        "title":  "验收用例",
+        "stage":  "验证",
+        "inputs":  [
+                       "requirement.md",
+                       "design.md"
+                   ],
+        "output":  ""
+    },
+    {
+        "id":  "implement",
+        "title":  "代码实现",
+        "stage":  "开发",
+        "inputs":  [
+                       "requirement.md",
+                       "design.md"
+                   ],
+        "output":  ""
+    },
+    {
+        "id":  "review",
+        "title":  "变更评审",
+        "stage":  "开发",
+        "inputs":  [
+                       "requirement.md",
+                       "design.md"
+                   ],
+        "output":  ""
+    },
+    {
+        "id":  "reconcile",
+        "title":  "差异对账",
+        "stage":  "开发",
+        "inputs":  [
+                       "requirement.md",
+                       "design.md"
+                   ],
+        "output":  ""
+    },
+    {
+        "id":  "test",
+        "title":  "隔离测试",
+        "stage":  "验证",
+        "inputs":  [
+                       "requirement.md",
+                       "design.md"
+                   ],
+        "output":  ""
+    },
+    {
+        "id":  "delivery",
+        "title":  "交付说明",
+        "stage":  "交付",
+        "inputs":  [
+                       "requirement.md",
+                       "design.md",
+                       "delivery.md"
+                   ],
+        "output":  "delivery.md"
+    },
+    {
+        "id":  "branch",
+        "title":  "分支规划",
+        "stage":  "交付",
+        "inputs":  [
+                       "requirement.md"
+                   ],
+        "output":  ""
+    },
+    {
+        "id":  "config",
+        "title":  "配置变更",
+        "stage":  "交付",
+        "inputs":  [
+                       "design.md",
+                       "delivery.md"
+                   ],
+        "output":  ""
+    },
+    {
+        "id":  "deploy",
+        "title":  "部署计划与执行",
+        "stage":  "交付",
+        "inputs":  [
+                       "delivery.md"
+                   ],
+        "output":  ""
+    },
+    {
+        "id":  "spec-update",
+        "title":  "回写项目规范",
+        "stage":  "沉淀",
+        "inputs":  [
+                       "requirement.md",
+                       "design.md",
+                       "delivery.md"
+                   ],
+        "output":  ""
+    },
+    {
+        "id":  "debt",
+        "title":  "技术债梳理",
+        "stage":  "沉淀",
+        "inputs":  [
+                       "design.md",
+                       "delivery.md"
+                   ],
+        "output":  ""
+    },
+    {
+        "id":  "archive",
+        "title":  "归档复核",
+        "stage":  "沉淀",
+        "inputs":  [
+                       "requirement.md",
+                       "design.md",
+                       "delivery.md"
+                   ],
+        "output":  ""
+    }
+]
