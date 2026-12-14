@@ -1,38 +1,38 @@
 .sf-cases {
-  --sc-accent:var(--accent,#08786b);
+  --sc-accent:var(--accent);
   --sc-surface:var(--surface,#fff);
-  --sc-soft:#f4f7f7;
-  --sc-tint:#e5f4f0;
-  --sc-wire:#91b5af;
-  min-width:0; color:var(--ink,#172c30); font-size:14px; line-height:1.5;
+  --sc-soft:var(--fog);
+  --sc-tint:var(--soft);
+  --sc-wire:#9eb6e5;
+  min-width:0; color:var(--ink,#172c30); font-size:13px; line-height:1.5;
   font-variant-numeric:tabular-nums; overflow-wrap:anywhere; container:cases / inline-size;
 }
 .sf-cases * { box-sizing:border-box }
 .sf-cases [hidden] { display:none!important }
 .sf-cases h2,.sf-cases h3 { margin:0; font-weight:650; line-height:1.45 }
-.sf-cases h2 { font-size:17px }
+.sf-cases h2 { font-size:15px }
 .sf-cases h3 { font-size:14px }
 .sf-cases small,.sf-cases .sc-status { color:var(--muted,#53686a); font-size:12px; font-weight:400 }
 .sf-cases svg { flex:none; fill:none; stroke:currentColor; stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round; pointer-events:none }
 .sf-cases :is(button,select,input,textarea) {
-  font:inherit; color:inherit; min-width:0; max-width:100%; border-radius:7px; padding:6px 9px;
-  background:var(--sc-surface); border:1px solid var(--line,#d5dfde); accent-color:var(--sc-accent);
+  font:inherit; color:inherit; min-width:0; max-width:100%; border-radius:7px;
+  border:1px solid var(--field); accent-color:var(--sc-accent);
 }
 .sf-cases :is(select,button) { cursor:pointer; font-size:13px; min-height:32px }
 .sf-cases button { display:inline-flex; align-items:center; justify-content:center; gap:5px; font-weight:550; line-height:1.4; padding:5px 9px; white-space:nowrap }
-.sf-cases button:hover:enabled,.sf-cases button.sc-over { background:var(--sc-tint); border-color:#91c4ba; color:#075e55 }
-.sf-cases button:active:enabled { background:#d2eae5 }
+.sf-cases button:hover:enabled,.sf-cases button.sc-over { background:var(--sc-tint); border-color:#abc4fa; color:var(--deep) }
+.sf-cases button:active:enabled { background:#dbeafe }
 .sf-cases button.sc-primary { color:white; background:var(--sc-accent); border-color:transparent }
-.sf-cases button.sc-primary:hover:enabled { background:#066257; color:white; border-color:transparent }
-.sf-cases button.sc-primary:active:enabled { background:#064d45 }
+.sf-cases button.sc-primary:hover:enabled { background:var(--deep); color:white; border-color:transparent }
+.sf-cases button.sc-primary:active:enabled { background:#193887 }
 .sf-cases :disabled { opacity:.5; cursor:not-allowed }
-.sf-cases :focus-visible { outline:2px solid var(--sc-accent); outline-offset:2px }
+.sf-cases [data-action=history][aria-expanded=true] { background:var(--soft); color:var(--deep); border-color:#a8c3ff }
 .sf-cases .sc-tools { display:flex; flex-wrap:wrap; align-items:center; gap:6px; min-width:0 }
 .sf-cases .sc-fill { flex:1 }
-.sf-cases > header { gap:10px; margin-bottom:12px }
-.sf-cases .sc-switch { display:inline-flex; gap:2px; background:#e7eeed; padding:3px; border-radius:9px }
-.sf-cases .sc-switch button { background:transparent; border:0; color:var(--muted); min-height:30px; padding:5px 11px }
-.sf-cases .sc-switch button[aria-pressed=true] { color:#075f55; background:var(--sc-surface); box-shadow:0 1px 4px #132d3021 }
+.sf-cases > header { gap:8px; margin-bottom:8px }
+.sf-cases .sc-switch { display:inline-flex; gap:2px; background:#e4eaf6; padding:3px; border-radius:9px }
+.sf-cases .sc-switch button { background:transparent; border:0; color:var(--muted); min-height:27px; padding:4px 10px }
+.sf-cases .sc-switch button[aria-pressed=true] { color:var(--deep); background:var(--sc-surface); box-shadow:0 1px 4px #15386921 }
 .sf-cases .sc-bar { margin-bottom:10px }
 .sf-cases .sc-bar label { display:grid; grid-template-columns:auto minmax(0,1fr); gap:8px; align-items:center; font-size:13px; flex:0 1 420px; min-width:0; max-width:100% }
 .sf-cases .sc-bar select { width:100%; min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
@@ -44,37 +44,54 @@
   .sf-cases .sc-bar select::picker(select) { box-sizing:border-box; width:anchor-size(width); min-width:0; max-width:calc(100vw - 24px); white-space:normal }
   .sf-cases .sc-bar :is(optgroup,option) { min-width:0; max-width:100%; white-space:normal; overflow-wrap:anywhere }
 }
-.sf-cases .sc-tag { display:inline-block; font-size:12px; padding:3px 7px; border-radius:5px; background:var(--sc-tint); color:#075f55 }
+.sf-cases .sc-tag { display:inline-block; font-size:12px; padding:1px 7px; border-radius:5px; background:var(--sc-tint); color:var(--deep) }
 .sf-cases :is(.sc-gap,.sc-warning,[data-result=blocked]) { background:#fcf1dc; color:#854b0c }
 .sf-cases .sc-warning { padding:7px 12px; border-radius:7px; margin-bottom:9px; font-size:13px }
 .sf-cases [data-result=failed] { background:#fce9e6; color:#a02f28 }
-.sf-cases .sc-empty { text-align:center; padding:24px 12px; color:var(--muted); font-size:13px }
-.sf-cases :is(.sc-panel,.sc-canvas) { min-width:0; border-radius:11px; background:var(--sc-surface); border:1px solid var(--line); box-shadow:var(--shadow,0 3px 10px #183b3708) }
+.sf-cases .sc-empty { text-align:center; padding:15px 12px; color:var(--muted); font-size:13px }
+.sf-cases :is(.sc-panel,.sc-canvas) { min-width:0; border-radius:11px; background:var(--sc-surface); border:1px solid var(--line); box-shadow:var(--shadow) }
 .sf-cases .sc-panel { margin-bottom:9px; overflow:hidden }
-.sf-cases .sc-panel > summary { color:inherit; padding:11px 14px; cursor:pointer; font-weight:600; scroll-margin-block:16px }
+.sf-cases .sc-panel > summary { color:inherit; padding:8px 12px; cursor:pointer; font-weight:600; scroll-margin-block:16px }
 .sf-cases summary::marker { color:var(--sc-accent) }
 .sf-cases summary small { margin-left:12px; white-space:nowrap }
 .sf-cases summary:focus-visible { outline-offset:-3px }
 .sf-cases summary:hover { background:var(--sc-soft) }
 .sf-cases .sc-current { background:var(--sc-tint); box-shadow:inset 3px 0 var(--sc-accent) }
-.sf-cases .sc-actions { border-top:1px solid var(--line); padding:8px 12px }
+.sf-cases .sc-actions { border-top:1px solid var(--line); padding:6px 12px }
 .sf-cases .sc-scroll { overflow:auto; border-top:1px solid var(--line) }
 .sf-cases .sc-scroll:focus-visible { outline-offset:-2px }
 .sf-cases table { width:100%; min-width:780px; border-collapse:collapse; text-align:left; font-size:13px }
-.sf-cases :is(th,td) { padding:7px 10px; min-width:80px; max-width:300px; border:0; vertical-align:middle; overflow-wrap:anywhere }
+.sf-cases :is(th,td) { padding:3px 9px; height:34px; min-width:80px; border:0; vertical-align:middle; overflow-wrap:anywhere }
 .sf-cases th { background:var(--sc-soft); color:var(--muted); white-space:nowrap; font-size:12px; font-weight:600 }
 .sf-cases :is(th,td):first-child { padding-left:14px; min-width:185px }
-.sf-cases td:last-child { width:34%; min-width:294px }
+.sf-cases :is(th,td):last-child { text-align:right; padding-right:14px }
+.sf-cases td:last-child { width:clamp(256px,28%,320px); min-width:256px }
+.sf-cases td .sc-tools { justify-content:flex-end; gap:2px }
+.sf-cases td:last-child button { background:transparent; border-color:transparent; color:var(--accent); box-shadow:none }
+.sf-cases td:last-child button:enabled:hover { background:var(--soft); color:var(--deep) }
+.sf-cases td:last-child svg { display:none }
+.sf-cases td:last-child button[data-action=copy] { color:var(--muted) }
 .sf-cases tbody tr + tr { border-top:1px solid var(--line) }
-.sf-cases tbody tr:hover { background:#f8fbfa }
+.sf-cases tbody tr:hover { background:#f6f9ff }
 .sf-cases td small { display:block; margin:2px 0; overflow-wrap:anywhere }
-.sf-cases td button { font-size:12px; padding:4px 7px; min-height:30px }
-.sf-cases button.sc-link { display:block; padding:3px 5px; text-align:left; color:var(--sc-accent); white-space:normal; overflow-wrap:anywhere; border-color:transparent; scroll-margin:10px }
-.sf-cases .sc-run { color:#445f5c; background:var(--sc-soft) }
+.sf-cases td button { font-size:12px; padding:3px 6px; min-height:26px }
+.sf-cases button.sc-link { background:transparent; display:block; padding:3px 5px; text-align:left; color:var(--sc-accent); white-space:normal; overflow-wrap:anywhere; border-color:transparent; scroll-margin:10px }
+.sf-cases .sc-run { color:#495c79; background:var(--sc-soft) }
 .sf-cases .sc-run .sc-proof { white-space:pre-wrap }
 .sf-cases .sc-run td:last-child { min-width:105px }
 
-.sf-cases .sc-canvas { overflow:auto; height:clamp(340px,65vh,810px); background:var(--sc-soft); overscroll-behavior:contain }
+.sf-cases .sc-canvas { overflow:auto; background:var(--sc-soft); overscroll-behavior:contain }
+@media (min-width:901px) {
+  .sf-cases,.sf-cases .sc-content { display:flex; flex-direction:column; height:100% }
+  .sf-cases > :not(.sc-content),.sf-cases .sc-panel { flex:none }
+  .sf-cases .sc-content { flex:1; min-height:0; overflow:auto; padding:2px; margin:-2px }
+  .sf-cases .sc-canvas { flex:1; min-height:240px }
+  .sf-cases .sc-panel:last-child { margin-bottom:0 }
+  .sf-cases .sc-panel:last-child[open] { flex-grow:1 }
+}
+@media (max-width:900px) {
+  .sf-cases .sc-canvas { height:60dvh; min-height:275px }
+}
 .sf-cases .sc-tree,.sf-cases .sc-tree ul { list-style:none; padding:0; margin:0; position:relative; flex:none }
 .sf-cases .sc-tree { display:flex; align-items:center; width:max-content; min-height:100%; padding:24px 36px 24px 22px; --arm:21px }
 .sf-cases .sc-tree li { position:relative; display:flex; align-items:center; padding-block:6px }
@@ -87,41 +104,41 @@
 .sf-cases .sc-tree ul > li:first-child::after { top:50% }
 .sf-cases .sc-tree ul > li:last-child::after { bottom:50% }
 .sf-cases .sc-tree ul > li:only-child::after { display:none }
-.sf-cases .sc-node { position:relative; width:182px; flex:none; border-radius:9px; box-shadow:0 2px 6px #1937320b }
-.sf-cases .sc-title { display:grid; grid-template-columns:minmax(0,1fr); text-align:left; padding:9px 13px; gap:3px; font-weight:400; width:100%; border-radius:9px; scroll-margin:26px }
+.sf-cases .sc-node { position:relative; width:182px; flex:none; border-radius:9px; box-shadow:var(--shadow) }
+.sf-cases .sc-title { display:grid; grid-template-columns:minmax(0,1fr); text-align:left; padding:7px 10px; gap:2px; font-weight:400; width:100%; border-radius:9px; scroll-margin:26px }
 .sf-cases .sc-title :is(small,strong) { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 .sf-cases .sc-title strong { font-size:14px; font-weight:600 }
 .sf-cases .sc-title b { margin-right:7px; color:var(--sc-accent) }
 .sf-cases .sc-title .sc-tag { margin-left:5px; padding:1px 4px }
 .sf-cases .sc-title.sc-current,.sf-cases .sc-node:focus-within .sc-title { border-color:var(--sc-accent); background:var(--sc-tint) }
 .sf-cases .sc-tree > li > .sc-node .sc-title { color:white; border-color:var(--sc-accent); background:var(--sc-accent); box-shadow:none }
-.sf-cases .sc-tree > li > .sc-node .sc-title:hover { background:#066257 }
-.sf-cases .sc-tree > li > .sc-node :is(small,b) { color:#effffc }
+.sf-cases .sc-tree > li > .sc-node .sc-title:hover { background:var(--deep) }
+.sf-cases .sc-tree > li > .sc-node :is(small,b) { color:#f0f6ff }
 .sf-cases .sc-node[data-kind=ar] .sc-title { padding-right:39px }
 .sf-cases .sc-node :is(.sc-toggle,.sc-quick) { position:absolute; width:26px; min-height:26px; height:26px; padding:0; z-index:1; color:var(--sc-accent); background:var(--sc-surface) }
 .sf-cases .sc-node .sc-toggle { top:50%; right:-13px; transform:translateY(-50%); border-radius:50%; border-color:var(--sc-wire) }
 .sf-cases .sc-node .sc-quick { bottom:6px; right:15px }
 
-.sf-cases dialog { width:min(690px,94vw); max-width:94vw; max-height:92vh; max-height:92dvh; padding:0; color:inherit; background:var(--sc-surface); border:0; border-radius:13px; box-shadow:0 16px 60px #0d282c35; overflow:hidden }
-.sf-cases dialog::backdrop { background:#102d3459 }
+.sf-cases dialog { width:min(690px,94vw); max-width:94vw; max-height:92vh; max-height:92dvh; padding:0; color:inherit; background:var(--sc-surface); border:0; border-radius:13px; overflow:hidden }
+.sf-cases [data-result=passed] { background:#e5f7ef; color:#087554 }
 .sf-cases form { display:flex; flex-direction:column; max-height:inherit; min-width:0 }
-.sf-cases form :is(header,footer) { flex:none; padding:12px 18px; justify-content:space-between; gap:10px }
+.sf-cases form :is(header,footer) { flex:none; padding:10px 14px; justify-content:space-between; gap:10px }
 .sf-cases form header { border-bottom:1px solid var(--line) }
 .sf-cases form h2 { font-size:16px; flex:1; min-width:0; max-height:18vh; overflow:auto }
 .sf-cases form footer { border-top:1px solid var(--line) }
 .sf-cases form footer:not(:has(button)):has([role=alert]:empty) { display:none }
 .sf-cases [role=alert] { color:#a12e25; font-size:13px; flex:1; max-height:15vh; overflow:auto }
 .sf-cases form [type=submit] { min-width:86px }
-.sf-cases .sc-body { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; padding:16px 18px; overflow:auto; overscroll-behavior:contain; scroll-padding:10px }
+.sf-cases .sc-body { display:grid; grid-template-columns:minmax(0,1fr); gap:10px; padding:12px 14px; overflow:auto; overscroll-behavior:contain; scroll-padding:10px }
 .sf-cases .sc-pair { display:grid; gap:12px; grid-template-columns:minmax(0,2fr) minmax(0,3fr) }
 .sf-cases form label { display:grid; grid-template-columns:minmax(0,1fr); gap:4px; font-size:13px; font-weight:550 }
-.sf-cases form :is(input,select,textarea) { width:100%; font-weight:400; font-size:14px }
+.sf-cases form :is(input,select,textarea) { width:100%; font-weight:400; font-size:13px }
 .sf-cases form textarea { resize:vertical; min-height:64px }
 .sf-cases form pre { margin:5px 0 0; padding:9px 11px; font:inherit; background:var(--sc-soft); border-radius:7px; white-space:pre-wrap; overflow-wrap:anywhere }
 .sf-cases fieldset { border:1px solid var(--line); border-radius:8px; padding:5px 10px; min-width:0; margin:0; font-size:13px }
 .sf-cases label.sc-check { display:flex; align-items:center; min-height:28px; gap:7px; cursor:pointer; font-weight:400 }
 .sf-cases .sc-check input { flex:none; width:16px; height:16px; margin:0 }
-.sf-cases button.sc-drop { width:100%; min-height:62px; white-space:normal; padding:10px; border:1px dashed #90b6b0; background:var(--sc-soft); margin:7px 0 3px; color:#08675d }
+.sf-cases button.sc-drop { width:100%; min-height:62px; white-space:normal; padding:10px; border:1px dashed #92b3ee; background:var(--sc-soft); margin:7px 0 3px; color:var(--deep) }
 .sf-cases .sc-status { margin-top:6px }
 .sf-cases .sc-file { display:flex; align-items:center; gap:8px; font-size:13px; padding:6px 0; border-bottom:1px solid var(--line) }
 .sf-cases .sc-file span { flex:1; min-width:0; overflow-wrap:anywhere }

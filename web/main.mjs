@@ -4,7 +4,7 @@ import {render as docs} from './docs.mjs'
 
 const $ = id => document.getElementById(id)
 const view = $('view')
-const pages = {home:'工作台',projects:'项目管理',needs:'需求管理',docs:'文档中心',cases:'测试用例',knowledge:'项目知识',templates:'模板管理',skills:'Skill 工作流',git:'Git 仓库',settings:'本机设置'}
+const pages = {home:'工作台',projects:'项目管理',needs:'需求管理',docs:'文档中心',cases:'测试用例',knowledge:'项目知识',templates:'模板管理',skills:'技能工作流',git:'版本仓库',settings:'本机设置'}
 const groups = {home:'研发空间',knowledge:'知识与规范',git:'工作区'}
 const icons = ['M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z','M2 6V4h8l3 3h9v13H2z M2 10h20','M9 5h12M9 12h12M9 19h12M3 5h1M3 12h1M3 19h1','M5 2h9l5 5v15H5z M14 2v6h5M9 12h6M9 16h6','M4 4h16v16H4z M8 12l3 3 6-7','M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14','M3 4h18v16H3z M3 10h18M10 10v10','M13 2L4 14h7l-1 8 10-13h-8z','M6 3v13m0 0a3 3 0 1 0 .1 0M18 9a3 3 0 1 0-.1 0M18 9q0 6-12 7','M3 7h5m4 0h9M3 17h10m4 0h4M8 5h4v4H8zM13 15h4v4h-4z']
 const esc = value => String(value ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
@@ -105,9 +105,12 @@ function go(next,selected=code,file) {
 function render() {
   document.title = `${pages[page]} · SpecFlow`
   $('title').textContent = pages[page]
-  $('nav').innerHTML = Object.entries(pages).map(([key,label],i)=>`${groups[key]?`<small>${groups[key]}</small>`:''}<button data-page="${key}" ${key===page?'aria-current="page"':''} ${!s.root && !['git','settings'].includes(key)?'disabled':''}><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="${icons[i]}"/></svg>${label}</button>`).join('')
-  $('identity').innerHTML = `<b>${esc(s.user || '本地工作区')}</b><br>${esc(s.root || '尚未连接仓库')}`
+  $('nav').innerHTML = Object.entries(pages).map(([key,label],i)=>`${groups[key]?`<small>${groups[key]}</small>`:''}<button title="${label}" aria-label="${label}" data-page="${key}" ${key===page?'aria-current="page"':''} ${!s.root && !['git','settings'].includes(key)?'disabled':''}><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="${icons[i]}"/></svg><span>${label}</span></button>`).join('')
+  const user = s.user || '本地工作区', repo = s.root || '尚未连接仓库'
+  $('identity').title = user + ' · ' + repo
+  $('identity').innerHTML = `<span aria-hidden="true">${esc([...user][0])}</span><div><b>${esc(user)}</b><small>${esc(repo)}</small></div>`
   $('branch').hidden = false
+  $('branch').dataset.state = !s.root ? 'offline' : s.dirty ? 'dirty' : s.writable ? 'writable' : 'readonly'
   $('branch').querySelector('span').textContent = s.root ? `${s.branch || '未检出'} · ${s.dirty?'有改动':s.writable?'可写':'只读'}` : '连接仓库'
   $('branch').title = `Git 仓库：${$('branch').textContent.trim()}`
   const current = $('nav').querySelector('[aria-current]')
@@ -132,6 +135,13 @@ function render() {
 $('nav').onclick = e => { const btn=e.target.closest('button'); if(btn) go(btn.dataset.page) }
 $('branch').onclick = ()=>go('git')
 $('refresh').onclick = reload
+$('rail-toggle').onclick = () => {
+  const compact = document.body.classList.toggle('compact')
+  const toggle = $('rail-toggle')
+  toggle.setAttribute('aria-expanded',String(!compact))
+  toggle.title = compact ? '展开侧栏' : '收起侧栏'
+  toggle.setAttribute('aria-label',toggle.title)
+}
 
 function submit(form,fn) {
   form.onsubmit = async e => {
@@ -167,14 +177,14 @@ function git(el) {
   const prefix = `users/${s.user}/`
   el.innerHTML = `<div class="stack">${!s.root ? onboarding() : intro('规格仓库',s.dirty?'工作区有未提交变更，请先在本地处理，再刷新。':!s.head?'仓库暂无提交，请先在本地创建首个提交。':!s.writable?'当前分支只读，请创建或切换到自己的个人分支。':'个人分支可写，保存内容时会自动提交到本地。')}
     ${s.root?`<section class="card stack"><div class="toolbar"><h2>${esc(s.branch)}</h2><span class="badge">${s.writable?'可写':'只读'}</span></div>
-      <div>${esc(s.root)}<div class="muted">origin · ${esc(s.remote || '未配置')}　HEAD · ${esc(s.head?.slice(0,10) || '无')}</div></div>
+      <div>${esc(s.root)}<div class="muted">远程仓库 · ${esc(s.remote || '未配置')}　当前提交 · ${esc(s.head?.slice(0,10) || '无')}</div></div>
       <div class="grid"><form class="stack"><label>本地分支<select name="branch">${s.branches.map(b=>option(b,b,b===s.branch)).join('')}</select></label><button value="switch" ${locked}>切换分支</button></form>
       <form class="stack"><label>个人分支 · ${esc(prefix)}<input name="topic" required placeholder="输入主题，如 planning"></label><button value="create" class="primary" ${locked}>创建并切换</button></form></div>
-      <form class="row"><button value="sync" ${s.writable?'':'disabled'}>同步并合并</button><button value="push" ${s.writable&&s.remote?'':'disabled'}>推送到 origin</button>${s.writable&&!s.items.length?'<button type="button" id="first" class="primary">前往创建项目</button>':''}</form>
+      <form class="row"><button value="sync" ${s.writable?'':'disabled'}>同步并合并</button><button value="push" ${s.writable&&s.remote?'':'disabled'}>推送到远程仓库</button>${s.writable&&!s.items.length?'<button type="button" id="first" class="primary">前往创建项目</button>':''}</form>
     </section>`:''}
     <details class="card" ${s.root?'':'open'}><summary>${s.root?'连接其他仓库 / 更新身份':'仓库与身份'}</summary>
-      <form class="stack"><div class="grid"><label>本地仓库目录<input required name="root" value="${esc(s.root)}" placeholder="本地绝对路径"></label><label>用户标识<input name="user" required value="${esc(s.user)}" placeholder="如 chen"></label></div>
-      <label>远程地址（克隆必填，初始化可选）<input name="url" placeholder="https://… 或 SSH 地址"></label>
+      <form class="stack"><div class="grid"><label>本地仓库目录<input required name="root" value="${esc(s.root)}" placeholder="本地绝对路径"></label><label>用户标识<input name="user" required value="${esc(s.user)}" placeholder="如 chen"></label>
+      <label>远程地址（克隆必填，初始化可选）<input name="url" placeholder="https://… 或 SSH 地址"></label></div>
       <div class="row"><button class="primary" value="open">打开已有仓库</button><button value="init">初始化空目录</button><button value="clone">克隆 master</button></div></form>
     </details>
     ${s.root?`<div class="grid"><section class="card"><h2>最近提交</h2>${pre(s.log.join('\n')||'暂无提交')}</section><section class="card"><h2>变更概览</h2>${pre(s.diff||'暂无差异')}</section></div>`:''}</div>`
@@ -222,13 +232,33 @@ function skills(el) {
   const targets = s.items.filter(i=>['project','ar'].includes(i.type))
   const flows = s.workflows
   const root = s.appRoot.replaceAll('\\','/').replace(/\/+$/,'')
-  el.innerHTML = `<div class="stack">${intro('Skill 指令助手','选择工作流和目标编号，预览上下文后复制到 Agent。此处不会执行指令。')}
+  el.innerHTML = `<div class="stack">${intro('工作流指令助手','选择工作流和目标编号，预览上下文后复制给智能体。此处不会执行指令。')}
+    <details class="card"><summary>安装到 OpenBitFun</summary><div class="stack">
+    <div class="row"><label>范围<select id="sfScope"><option value="--project">当前项目</option><option value="--global">全局</option></select></label>
+    <label>方式<select id="sfMethod"><option>npx</option><option>离线 CMD</option></select></label>
+    <label>操作<select id="sfAction"><option value="">安装</option><option value=" --check">检查环境</option><option value=" --update">备份并更新</option></select></label></div>
+    <textarea id="sfLine" aria-label="安装命令" readonly rows="2"></textarea>
+    <div class="row"><button id="sfCopy">复制命令</button><span role="status" id="sfStatus"></span></div>
+    <small id="sfHint"></small><small>自动检查 pptx-builder、uml-studio 和 webapp-testing 文件。安装后请在新会话验证 /sf，缺少可选技能不影响安装。</small></div></details>
     <div class="split"><nav aria-label="工作流列表" class="card stack" id="flows">${flows.map((w,i)=>`<button data-index="${i}"><small>${esc(w.stage)} · ${esc(w.id)}</small>${esc(w.title)}</button>`).join('') || '<div class="muted">暂无可用工作流</div>'}</nav>
     <div class="stack"><section class="card stack"><label>项目或 AR 编号<input list="targets" id="target" autocomplete="off" placeholder="选择或输入编号" value="${esc(targets.find(t=>t.code===code)?.code || targets[0]?.code)}"></label>
     <datalist id="targets">${targets.map(t=>option(t.code,t.title)).join('')}</datalist>
     <div id="description"></div><textarea id="command" aria-label="指令预览" rows="10" readonly></textarea>
     <div class="row"><button id="copy" class="primary">复制指令</button><button id="select">全选</button><button id="preview">预览上下文</button></div></section>
     <div id="context" class="stack" aria-live="polite"></div></div></div></div>`
+  function installLine() {
+    const offline = $('sfMethod').selectedIndex === 1
+    const prefix = offline ? `"${root.replaceAll('/','\\')}\\install-sf.cmd"` : `npx --no-audit --no-update-notifier -- ${location.origin}/sf-install.tgz`
+    $('sfLine').value = `${prefix} ${$('sfScope').value}${$('sfAction').value}`
+    $('sfStatus').textContent = ''
+    $('sfHint').textContent = ($('sfScope').selectedIndex ? '适用于本机所有项目。' : '在目标业务项目根目录执行，安装副本含本机路径，请勿提交。') + (offline ? '请使用 Windows 命令提示符（CMD）。' : '需安装 npx 并保持服务运行；断网时请选择离线 CMD。')
+  }
+  for(const id of ['sfMethod','sfScope','sfAction']) $(id).onchange = installLine
+  installLine()
+  $('sfCopy').onclick = async()=>{
+    try { await copy($('sfLine').value); $('sfStatus').textContent = '已复制，请在终端执行' }
+    catch { $('sfLine').select(); $('sfStatus').textContent = '请按 Ctrl+C 复制' }
+  }
   const input = $('target'), command = $('command'), panel = $('context')
   let context, revision = 0
   function update() {

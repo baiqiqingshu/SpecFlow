@@ -50,7 +50,7 @@ function Get-Source($Relative) {
 
 $version = (Get-Content -Raw -Encoding UTF8 -LiteralPath (Get-Source 'package.json') | ConvertFrom-Json).version
 if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid package version' }
-$files = @('server.mjs','cli.mjs','demo.mjs','workflows.json','package.json','miniapp.json','start.cmd',
+$files = @('install-sf.cmd','install-sf.mjs','server.mjs','cli.mjs','demo.mjs','workflows.json','package.json','miniapp.json','start.cmd',
     'docs/内网安装.md','docs/usage.md','docs/demo.md','.agents/skills/sf/SKILL.md',
     'core/context.mjs','core/dispatch.mjs','core/git.mjs','core/model.mjs',
     'web/index.html','web/main.mjs','web/entities.mjs','web/docs.mjs','web/cases.mjs','web/editor.mjs',

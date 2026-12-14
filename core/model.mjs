@@ -5,8 +5,48 @@ import { gitState, readAttachment, readFiles, saveFiles } from './git.mjs'
 
 const parents = { project: '', ir: '', sr: 'ir', ar: 'sr', case: 'ar', run: 'case' }
 const spec = {
-  index: '规范索引', rules: '项目规则', debt: '技术债', evolution: '演进记录', architecture: '架构设计',
+  index: '规范索引', rules: '项目规则', debt: '技术债', evolution: '演进记录', architecture: '架构设计', database: '数据库设计',
   features: '功能清单', examples: '示例', cases: '测试用例', 'business-rules': '业务规则'
+}
+const defaults = {
+  database: `# 数据库设计
+
+## 数据库概述
+
+- 类型：待填写
+- 版本：待填写
+- 字符集：待填写
+
+## 表清单
+
+| 表名 | 说明 | 主要用途 |
+| --- | --- | --- |
+| user | 用户表（示例） | 保存用户账号和基本信息 |
+
+请按实际表清单替换示例，每张表单独写一节。
+
+## user（用户表，示例）
+
+### 表结构
+
+| 字段名 | 类型 | 必填 | 默认值 | 说明 |
+| --- | --- | --- | --- | --- |
+| id | BIGINT | 是 | 自增 | 用户编号 |
+| username | VARCHAR(64) | 是 | 无 | 登录名 |
+| nickname | VARCHAR(64) | 否 | NULL | 显示昵称 |
+
+### 主键
+
+id
+
+### 索引
+
+唯一索引 uk_user_username（username），防止登录名重复。
+
+### 外键
+
+无。
+`
 }
 const arDocs = { requirement: '需求说明', design: '设计方案', delivery: '交付说明', 'spec-delta': '规范变更' }
 const uploadLimit = 8 * 1024 * 1024
@@ -225,7 +265,7 @@ export function mutate(data) {
     for (const [name, title] of Object.entries(item.type === 'project' ? spec : arDocs)) {
       const path = `${directory(item)}/${item.type === 'project' ? 'spec/' : ''}${name}.md`
       const local = project && files[`projects/${project}/templates/${name}.md`]
-      const body = (local ?? files[`${templates}/${name}.md`])?.replace(front, '') ?? `# ${item.title} · ${title}\n`
+      const body = (local ?? files[`${templates}/${name}.md`])?.replace(front, '') ?? defaults[name] ?? `# ${item.title} · ${title}\n`
       put(path, documentText(path, undefined, body, user, now))
     }
   }

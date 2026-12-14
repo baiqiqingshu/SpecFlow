@@ -1,7 +1,7 @@
 import {editor, icon, markdown} from './editor.mjs'
 
 const spec = {
-  index:'规范索引', rules:'项目规则', 'business-rules':'业务规则', architecture:'架构设计',
+  index:'规范索引', rules:'项目规则', 'business-rules':'业务规则', architecture:'架构设计', database:'数据库设计',
   features:'功能清单', examples:'示例', cases:'测试用例', debt:'技术债', evolution:'演进记录'
 }
 const names = {...spec, requirement:'需求说明', design:'设计方案', delivery:'交付说明', 'spec-delta':'规范变更'}

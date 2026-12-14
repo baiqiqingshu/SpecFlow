@@ -35,7 +35,9 @@ export function render(el, ctx) {
   const tag = value => `<span class="en-tag">${h(value)}</span>`
   const empty = text => `<div class="en-empty">${h(text)}</div>`
   const title = i => `<b>${h(i.code)}</b> ${h(i.title)}`
-  const line = i => `<button type="button" class="en-line" data-action="open" data-code="${h(i.code)}"><span>${title(i)}</span>${tag(i.status || i.type.toUpperCase())}</button>`
+  const states = new Map([['draft','草稿'], ['active','进行中'], ['done','已完成'], ['archived','已归档']])
+  const status = i => states.get(i.status) || i.status || labels[i.type]
+  const line = i => `<button type="button" class="en-line" data-action="open" data-code="${h(i.code)}"><span>${title(i)}</span>${tag(status(i))}</button>`
   const links = values => values.map(line).join('') || empty('暂无记录')
   const panel = (name, content, tools = '') => `<section class="en-card"><div class="en-bar"><h3>${h(name)}</h3>${tools}</div>${content}</section>`
   const coverage = ar => {
@@ -52,16 +54,17 @@ export function render(el, ctx) {
   el.replaceChildren(root)
 
   function home() {
-    const metrics = [['项目', projects.length, 'projects'], ['需求总数', needs.length, 'needs'], ['AR 需求', ars.length, 'needs', ars[0]?.code], ['AC 用例覆盖', total ? `${covered} / ${total}` : '—', 'cases']]
+    const symbols = ['M3 6V4h7l3 3h8v13H3z M3 10h18','M9 5h12M9 12h12M9 19h12M3 5h1M3 12h1M3 19h1','M9 3h6v6H9zM2 15h6v6H2zM16 15h6v6h-6zM12 9v3M5 15v-3h14v3','M4 4h16v16H4z M8 12l3 3 6-7']
+    const metrics = [['项目', projects.length, 'projects'], ['需求总数', needs.length, 'needs'], ['分配需求', ars.length, 'needs', ars[0]?.code], ['验收覆盖', total ? `${covered} / ${total}` : '—', 'cases']]
     const gaps = ars.filter((_, n) => !stats[n].entries.length || stats[n].count < stats[n].entries.length)
-    return `<div class="en-metrics">${metrics.map(([name, value, key, code]) => `<button data-action="${key}" data-code="${h(code)}"><small>${name}</small><strong>${value}</strong></button>`).join('')}</div>
+    return `<div class="en-metrics">${metrics.map(([name, value, key, code], n) => `<button data-action="${key}" data-code="${h(code)}"><small>${icon(symbols[n])}${name}</small><strong>${value}</strong></button>`).join('')}</div>
       <div class="en-cols">${panel('项目概览', projects.map(p => `<button class="en-line" data-action="open" data-code="${h(p.code)}"><span>${title(p)}</span>${tag(`${linked(p).length} 条需求`)}</button>`).join('') || empty('新建项目，开始管理需求'), action('projects', '全部项目'))}
       ${panel('待补齐验收标准或用例', gaps.length ? links(gaps) : empty('暂无待补齐的 AR'), action('needs', '查看需求树'))}</div>
       ${panel('未关联项目的需求', links(needs.filter(i => !projectIds(i).length)), add('ir'))}`
   }
 
   function tree(query = '') {
-    const matches = i => [i.code, i.title, i.externalId, i.status].join(' ').toLowerCase().includes(query.trim().toLowerCase())
+    const matches = i => [i.code, i.title, i.externalId, i.status, status(i)].join(' ').toLowerCase().includes(query.trim().toLowerCase())
     const node = i => {
       const sub = isProject ? '' : children(i).map(node).join('')
       if (!matches(i) && !sub) return ''
@@ -77,7 +80,7 @@ export function render(el, ctx) {
     const ar = i.type === 'ar'
     const tools = action('edit', '编辑', i.code, false, true) + (next[i.type] ? add(next[i.type], i.code) : '')
     const parent = byCode.get(i.parent)
-    const info = `<div class="en-bar"><div>${tag(i.type.toUpperCase())} ${tag(i.status || '未设置状态')}</div><div class="en-tools">${tools}</div></div>
+    const info = `<div class="en-bar"><div>${tag(labels[i.type])} ${tag(i.status ? status(i) : '未设置状态')}</div><div class="en-tools">${tools}</div></div>
       <h2>${title(i)}</h2><div class="en-meta">外部编号：${h(i.externalId || '—')} ${parent ? action('open', `上级 · ${parent.code}`, parent.code) : ''}</div>`
     const jumps = (isProject || ar ? action('docs', '查看文档', i.code) : '') +
       (isProject || i.type === 'ir' ? action('cases', '用例树', i.code) : '') +
@@ -99,7 +102,7 @@ export function render(el, ctx) {
   const heading = page === 'home' ? '研发概览' : `${treeName} · ${rows.length}`
   root.innerHTML = `<header class="en-bar"><h2>${heading}</h2><div class="en-tools">${!s.writable ? action('git', '切换可写分支') : ''}${archive}${add(page === 'needs' ? 'ir' : 'project')}</div></header>` +
     (!s.root ? panel('连接项目仓库', empty('打开、初始化或克隆 Git 仓库后开始工作'), action('git', '仓库管理', '', true)) : page === 'home' ? home() :
-      `<div class="en-layout"><aside class="en-card"><input type="search" aria-label="搜索${treeName}" placeholder="搜索编号、标题、外部编号"><nav aria-label="${treeName}">${tree()}</nav></aside><div class="en-stack">${detail(selected)}</div></div>`)
+      `<div class="en-layout"><aside class="en-card"><div class="en-search"><input type="search" aria-label="搜索${treeName}" placeholder="搜索编号、标题、外部编号">${isProject ? '' : '<button data-action="fold" title="全部折叠" aria-label="全部折叠">' + icon('M5 3l7 6 7-6M5 21l7-6 7 6') + '</button>'}</div><nav aria-label="${treeName}">${tree()}</nav></aside><div class="en-stack">${detail(selected)}</div></div>`)
   root.querySelector('input[type=search]')?.addEventListener('input', e => { root.querySelector('nav').innerHTML = tree(e.target.value) })
 
   const field = (label, name, value = '', attrs = '') => `<label>${label}<input name="${name}" value="${h(value)}" ${attrs}></label>`
@@ -185,6 +188,10 @@ export function render(el, ctx) {
     if (!btn || btn.disabled) return
     const { action: key, code } = btn.dataset
     const i = byCode.get(code)
+    if (key === 'fold') {
+      for (const toggle of root.querySelectorAll('.en-toggle[aria-expanded=true]')) toggle.click()
+      return
+    }
     if (key === 'toggle') {
       const sub = btn.parentElement.nextElementSibling
       sub.hidden = !sub.hidden

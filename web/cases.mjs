@@ -100,7 +100,7 @@ export function render(el,ctx) {
   const button = (action,label,item,svg='',cls='',disabled=false,attrs='') => `<button type="button" data-action="${action}" data-code="${safe(item?.code)}" class="${cls}" ${disabled?'disabled':''} ${attrs}>${icon(svg)}${safe(label)}</button>`
   const copy = x => button('copy','复制路径',x,'copy','',!x.path || !s.root)
   const create = a => button('new','新建用例',a,'add','sc-primary',readonly)
-  const controls = t => button('edit','编辑',t,'edit','',readonly) + button('record','记录执行',t,'run','sc-primary',readonly) + copy(t)
+  const controls = (t,inline=false) => button('edit','编辑',t,'edit','',readonly) + button('record','记录执行',t,'run',inline?'':'sc-primary',readonly) + copy(t)
   const owner = x => x?.type === 'case' ? index.get(x.parent) : x
   const warn = t => invalid.has(t) ? '<span class="sc-tag sc-gap">上级异常</span>' : ''
   const text = (title,value) => `<section><h3>${title}</h3><pre>${safe(value || '暂无')}</pre></section>`
@@ -116,7 +116,7 @@ export function render(el,ctx) {
     return `<tr data-case="${safe(t.code)}"><td>${button('show',name(t),t,'','sc-link')}${warn(t)}${t.parentCase ? `<small>上级 · ${safe(t.parentCase)}</small>` : ''}</td>
       <td>${safe(t.module || '—')}</td><td>${safe(list(t.acIds).join('、') || '—')}</td>
       <td>${button('history',`执行 ${runs.length} 条`,t,'','',!runs.length,'aria-expanded="false"')}</td>
-      <td><div class="sc-tools">${button('example',count ? `示例 · ${count} 附件` : '示例',t,'doc')}${controls(t)}</div></td></tr>${records}`
+      <td><div class="sc-tools">${button('example',count ? `示例 · ${count} 附件` : '示例',t,'doc')}${controls(t,true)}</div></td></tr>${records}`
   }
   function group(a) {
     const {tests,ac,covered,count} = stats.get(a)
@@ -198,7 +198,7 @@ export function render(el,ctx) {
     const selectedLabel = 'HTMLSelectedContentElement' in window && CSS.supports('appearance','base-select')
       ? '<button type="button"><selectedcontent></selectedcontent></button>' : ''
     const mode = (key,label,active) => button(key,label,null,key,'',false,`aria-pressed="${active}"`)
-    root.innerHTML = `<header class="sc-tools"><h2>测试用例</h2>${readonly?'<small>只读</small>':''}<small>${tests.length} 用例 · ${runs} 次执行</small>
+    root.innerHTML = `<header class="sc-tools"><h2>用例概览</h2>${readonly?'<small>只读</small>':''}<small>${tests.length} 用例 · ${runs} 次执行</small>
       <span class="sc-tag">验收覆盖 ${count}/${total}${total?' · '+Math.round(count/total*100)+'%':''}</span><span class="sc-fill"></span>
       <div class="sc-switch" role="group" aria-label="用例视图">${mode('table','表格',!tree)}${mode('tree','思维导图',tree)}</div></header>
       <div class="sc-tools sc-bar"><label>${tree?'根节点':'范围'}<select ${tree && !irs.length && !projects.length?'disabled':''}>${selectedLabel}${tree?'':option('','全部 AR',scope?.code || '')}${options('IR',irs)}${options('项目',projects)}</select></label>

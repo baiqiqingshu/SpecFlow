@@ -1,6 +1,23 @@
 ﻿import {createServer} from 'node:http'
 import {execFile} from 'node:child_process'
-import {readFileSync} from 'node:fs'
+import {readFileSync, mkdtempSync, writeFileSync, rmSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {execFileSync} from 'node:child_process'
+
+let archive
+function installer() {
+  if(archive) return archive
+  const dir=mkdtempSync(join(tmpdir(),'sf-package-'))
+  try {
+    const {version}=JSON.parse(readFileSync('package.json','utf8'))
+    writeFileSync(join(dir,'package.json'),JSON.stringify({name:'specflow-setup',version,bin:{'specflow-setup':'install-sf.mjs'}}))
+    writeFileSync(join(dir,'instance.json'),JSON.stringify({version,root:process.cwd(),node:process.execPath}))
+    writeFileSync(join(dir,'install-sf.mjs'),readFileSync('install-sf.mjs','utf8').replaceAll('\r\n','\n'),{mode:0o755})
+    archive=execFileSync('tar',['-czf','-','-C',dir,'.'])
+    return archive
+  } finally { rmSync(dir,{recursive:true,force:true}) }
+}
 import {dispatch} from './core/dispatch.mjs'
 
 const value=process.env.SPECFLOW_PORT??'42731'
@@ -24,6 +41,11 @@ const server=createServer(async(req,res)=>{
       for await(const c of req){if((size+=c.length)>16*1024*1024)return send(413,{error:'请求超过16MiB'});chunks.push(c)}
       const {action,data}=JSON.parse(Buffer.concat(chunks).toString())
       return send(200,{result:dispatch(action,data)??null})
+    }
+    if(req.method==='GET' && req.url==='/sf-install.tgz') {
+      const body=installer()
+      res.writeHead(200,{'Content-Type':'application/gzip','Content-Length':body.length})
+      return res.end(body)
     }
     const path=req.url==='/'?'/index.html':req.url
     if(req.method!=='GET'||!/^\/[a-zA-Z0-9_-]+\.(html|css|mjs)$/.test(path))return send(404,{error:'不存在'})
