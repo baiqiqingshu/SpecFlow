@@ -1,0 +1,252 @@
+import {lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync} from 'node:fs'
+import {basename, isAbsolute, join, parse, relative, sep} from 'node:path'
+import {fileURLToPath} from 'node:url'
+import {execFileSync} from 'node:child_process'
+
+const local=fileURLToPath(new URL('../.local',import.meta.url))
+const settings=join(local,'roots.json')
+const stat=p=>lstatSync(p,{throwIfNoEntry:false})
+const forbidden=p=>/(^|[\\/])(users|\.\.?)([\\/]|$)/i.test(p)
+const inside=(dir,p)=>{
+  const rel=relative(dir,p)
+  return !isAbsolute(rel) && rel!=='..' && !rel.startsWith('..'+sep)
+}
+
+function directory(p){
+  if(typeof p!=='string'||!isAbsolute(p)||/^[\\/]{2}|[\0\r\n]/.test(p)) throw Error('需要本地绝对目录')
+  const dir=realpathSync.native(p)
+  if(!stat(dir).isDirectory()||dir===parse(dir).root||/^[\\/]{2}/.test(dir)) throw Error('无效搜索目录')
+  return dir
+}
+
+function checkSettings(){
+  const d=stat(local)
+  if(d && (!d.isDirectory()||d.isSymbolicLink())) throw Error('无效 .local 目录')
+  const f=stat(settings)
+  if(f && (!f.isFile()||f.nlink!==1)) throw Error('无效 roots.json')
+  return !!f
+}
+
+export function roots(){
+  if(!checkSettings()) return []
+  const list=JSON.parse(readFileSync(settings,'utf8'))
+  if(!Array.isArray(list)||list.some(p=>typeof p!=='string'||!isAbsolute(p))) throw Error('无效搜索目录配置')
+  return list
+}
+
+export function configure(data){
+  const list=Array.isArray(data)?data:data?.roots
+  if(!Array.isArray(list)) throw Error('roots 必须是目录数组')
+  const dirs=[...new Set(list.map(directory))]
+  checkSettings()
+  mkdirSync(local,{recursive:true})
+  writeFileSync(settings,JSON.stringify(dirs,null,2)+'\n',{mode:0o600})
+  return dirs
+}
+
+// Match repository identities without returning remote URLs or user information.
+function identity(url=''){
+  return String(url).trim().replace(/^[\w+.-]+:\/\//,'').replace(/^[^/]*@/,'')
+    .replace(/[?#].*$/,'').replace(/\\/g,'/').replace(/:([^/])/,'/$1').replace(/\/+$/,'').replace(/\.git$/i,'').toLowerCase()
+}
+
+function repositories(){
+  const found=new Map()
+  let remaining=10000
+  const queue=[]
+  for(const root of roots()){
+    try { if(directory(root)===root) queue.push([root,root]) } catch { /* disconnected drive */ }
+  }
+  for(const [root,dir] of queue){
+    if(--remaining<0) throw Error('请缩小仓库搜索范围')
+    try {
+      if(!inside(root,realpathSync.native(dir))) continue
+      const git=join(dir,'.git'), meta=stat(git)
+      if(meta){
+        if(!meta.isDirectory()||meta.isSymbolicLink()) continue
+        const config=join(git,'config'), f=stat(config)
+        if(!f?.isFile()||f.nlink!==1||f.size>1048576) continue
+        const text=readFileSync(config,'utf8')
+        const urls=[]
+        let remote=false
+        for(const line of text.split(/\r?\n/)){
+          if(/^\s*\[/.test(line)) remote=/^\s*\[remote\s+"/i.test(line)
+          const m=remote && line.match(/^\s*url\s*=\s*"?([^"\s]+)/i)
+          if(m) urls.push(identity(m[1]))
+        }
+        found.set(dir,{dir,urls})
+        continue
+      }
+      for(const entry of readdirSync(dir,{withFileTypes:true})){
+        if(!entry.isDirectory()||entry.isSymbolicLink()||/^(users|node_modules|\.local|\.git)$/i.test(entry.name)) continue
+        if(queue.length>=10000) throw Error('请缩小仓库搜索范围')
+        queue.push([root,join(dir,entry.name)])
+      }
+    } catch(e){ if(!e.code) throw e }
+  }
+  return [...found.values()]
+}
+
+function resolveRepo(list,r){
+  const key=identity(r.url), name=basename(key||String(r.id).toLowerCase())
+  let matches=key?list.filter(x=>x.urls.includes(key)):[]
+  if(!matches.length) matches=list.filter(x=>(!key||!x.urls.length||key===name)&&basename(x.dir).toLowerCase()===name)
+  return matches.length===1?{root:matches[0].dir,state:'matched'}:{root:'',state:matches.length?'ambiguous':'missing'}
+}
+
+const brief=({code,type,title,status})=>({code,type,title,status})
+function ancestors(items,item){
+  const chain=[]
+  while(item&&!chain.includes(item)){
+    chain.unshift(item)
+    item=item.parent && items.get(item.parent)
+  }
+  return chain
+}
+
+export function context(s,code){
+  const visible=s.items.filter(i=>!forbidden(i.path||'')&&!i.path?.startsWith('.specflow/'))
+  const items=new Map(visible.map(i=>[i.code,i])), selected=items.get(code)
+  if(!['ar','project'].includes(selected?.type)) throw Error('请选择 AR 或项目编号')
+  const chain=i=>ancestors(items,i)
+  const projects=selected.type==='project'?[selected]:visible.filter(i=>i.type==='project'&&selected.projectIds?.includes(i.code))
+  const ars=selected.type==='ar'?[selected]:visible.filter(i=>i.type==='ar'&&i.projectIds?.includes(code))
+  const files=s.files||{}, indexes=[], templates=[], rules=[], documents=[]
+  const arDirs=new Map(), modules=new Map(projects.map(p=>[p.code,new Set()]))
+  const arByCode=new Map(ars.map(a=>[a.code,a]))
+  const relatedCases=visible.filter(i=>i.type==='case'&&arByCode.has(i.parent))
+  const caseCodes=new Set(relatedCases.map(c=>c.code))
+  const runs=visible.filter(i=>i.type==='run'&&caseCodes.has(i.parent))
+  for(const a of ars){
+    const match=a.path?.match(/^requirements\/([^/]+)\/([^/]+)\/([^/]+)\/ar\.json$/)
+    if(match&&match[3]===a.code){
+      const [,ir,sr]=match
+      arDirs.set(`requirements/${ir}/`,{code:ir,type:'ir'})
+      arDirs.set(`requirements/${ir}/${sr}/`,{code:sr,type:'sr'})
+      arDirs.set(`requirements/${ir}/${sr}/${a.code}/`,a)
+    }
+    for(const id of a.projectIds||[]){
+      const names=modules.get(id)
+      if(!names) continue
+      if(a.module) names.add(a.module)
+      for(const c of relatedCases) if(c.parent===a.code&&c.module) names.add(c.module)
+    }
+  }
+  for(const path of Object.keys(files).sort()){
+    if(forbidden(path)||path.includes('\\')||!path.endsWith('.md')) continue
+    const dir=path.slice(0,path.lastIndexOf('/')+1), name=path.slice(dir.length)
+    const requirement=arDirs.get(dir)
+    let owner, target
+    if(path.startsWith('.specflow/templates/')){
+      owner='global'
+      target=templates
+    } else if(requirement){
+      owner=requirement.code
+      if(requirement.type==='ar') target=documents
+    } else {
+      const [,project,sub]=path.match(/^projects\/([^/]+)\/(.+)$/)||[]
+      const names=modules.get(project)
+      if(!names) continue
+      owner=project
+      if(sub.startsWith('templates/')) target=templates
+      else if(!/^(spec\/)?[^/]+$/.test(sub)){
+        const match=sub.match(/^(?:spec\/)?modules\/([^/]+)\/[^/]+$/)
+        if(!match||!names.has(match[1])) continue
+      }
+    }
+    if(target!==templates){
+      if(name==='index.md') target=indexes
+      else if(/^(business[-_ ]?)?rules?([._-]|$)|业务规则/i.test(name)) target=rules
+    }
+    if(target){
+      const text=String(files[path]).trim()
+      target.push({owner,path,text:text.slice(0,4000),truncated:text.length>4000})
+    }
+  }
+  const requirements=ars.map(a=>{
+    const related=relatedCases.filter(c=>c.parent===a.code)
+    const coverage=(a.ac||[]).map(ac=>{
+      const tests=related.filter(c=>c.acIds?.includes(ac.code)).map(c=>({
+        ...brief(c),runs:runs.filter(r=>r.parent===c.code).map(r=>({code:r.code,result:r.result}))
+      }))
+      return {code:ac.code,title:ac.title,covered:tests.length>0,cases:tests}
+    })
+    return {...brief(a),mode:a.mode,parents:chain(a).slice(0,-1).map(brief),coverage,
+      uncovered:coverage.filter(x=>!x.covered).map(x=>x.code)}
+  })
+  const localRepos=projects.some(p=>p.repositories?.length)?repositories():[]
+  return {selected:brief(selected),indexes,templates,rules,documents,requirements,
+    projects:projects.map(p=>({...brief(p),mode:p.mode,repositories:(p.repositories||[]).map(r=>({
+      id:r.id,kind:r.kind,base:r.defaultBranch||'main',branch:`feature/${String(code).replace(/[^\w-]+/g,'-')}`,
+      ...resolveRepo(localRepos,r)
+    }))}))}
+}
+
+// Only standalone repositories: never follow gitdir files, shared object stores or linked refs.
+function guardGit(dir){
+  const git=join(dir,'.git')
+  if(!stat(git)?.isDirectory()||realpathSync.native(git)!==git) throw Error('无效 Git 目录')
+  const config=readFileSync(join(git,'config'),'utf8')
+  if(/\[\s*(include|extensions)|promisor|\\\r?\n/i.test(config)) throw Error('不支持外部配置或部分克隆')
+  for(const name of ['commondir','objects/info/alternates','objects/info/http-alternates']){
+    const parts=name.split('/')
+    let p=git
+    for(const part of parts){
+      p=join(p,part)
+      if(stat(p)?.isSymbolicLink()) throw Error('不允许 Git 链接')
+    }
+    if(stat(p)) throw Error('不支持共享 Git 目录')
+  }
+  const pending=['HEAD','config','packed-refs','refs','objects','shallow','info']
+  for(const name of pending){
+    const p=join(git,name), f=stat(p)
+    if(!f) continue
+    if(f.isSymbolicLink()||(!f.isDirectory()&&!f.isFile())) throw Error('不允许特殊 Git 文件')
+    if(f.isDirectory()) for(const child of readdirSync(p)) pending.push(join(name,child))
+  }
+}
+
+export function compare(s,{project,repo,base,branch}){
+  const p=s.items.find(i=>i.type==='project'&&i.code===project)
+  const r=p?.repositories?.find(i=>i.id===repo)
+  if(!p||!r||!project||!repo) throw Error('项目编号或仓库 id 不匹配')
+  const {root}=resolveRepo(repositories(),r)
+  if(!root) throw Error('配置目录内未唯一匹配仓库')
+  guardGit(root)
+  const env={SystemRoot:process.env.SystemRoot,PATH:process.env.PATH,LANG:'C',GIT_CONFIG_NOSYSTEM:'1',
+    GIT_CONFIG_GLOBAL:'NUL',GIT_TERMINAL_PROMPT:'0',GIT_OPTIONAL_LOCKS:'0',GIT_NO_LAZY_FETCH:'1',
+    GIT_ALLOW_PROTOCOL:'',GIT_NO_REPLACE_OBJECTS:'1',GIT_ATTR_NOSYSTEM:'1'}
+  if(process.platform!=='win32') env.GIT_CONFIG_GLOBAL='/dev/null'
+  function git(...args){
+    try {
+      return execFileSync('git',['--no-pager',`--git-dir=${join(root,'.git')}`,'-c','credential.helper=',
+        '-c','core.hooksPath='+env.GIT_CONFIG_GLOBAL,'-c','core.attributesFile='+env.GIT_CONFIG_GLOBAL,
+        '-c','core.fsmonitor=false','-c','log.showSignature=false','-c','log.showStat=false',...args],
+        {cwd:root,env,encoding:'utf8',stdio:['ignore','pipe','pipe'],windowsHide:true,timeout:15000,maxBuffer:8388608}).trimEnd()
+    } catch { throw Error('本地 Git 比较失败，请检查分支、共同祖先和仓库配置') }
+  }
+  function commit(name){
+    if(typeof name!=='string'||!name||name.startsWith('-')||forbidden(name)||/[\s\\~^:?*\[\x00-\x1f]|@\{|\.\./.test(name)) throw Error('无效分支名')
+    const refs=name.startsWith('refs/')?[name]:[`refs/heads/${name}`,`refs/remotes/${name}`,`refs/remotes/origin/${name}`]
+    for(const ref of refs){
+      if(!/^refs\/(heads|remotes)\//.test(ref)) continue
+      try { return git('rev-parse','--verify','--end-of-options',ref+'^{commit}') } catch {}
+    }
+    throw Error('找不到本地分支或已缓存的远端分支')
+  }
+  base=base||r.defaultBranch||'main'
+  const from=commit(base), head=commit(branch), mergeBase=git('merge-base',from,head)
+  const range=`${mergeBase}..${head}`
+  const log=git('log','--no-notes','--format=%h %s','-100',range,'--')
+  const diff=(...args)=>git('diff','--no-ext-diff','--no-textconv','--no-color','--ignore-submodules=all',
+    ...args,mergeBase,head,'--',':(exclude,icase,glob)**/users/**')
+  const stats={commits:Number(git('rev-list','--count',range,'--')),files:0,additions:0,deletions:0}
+  for(const line of diff('--numstat').split('\n')){
+    if(!line) continue
+    const [add,del]=line.split('\t')
+    stats.files++
+    stats.additions+=Number(add)||0
+    stats.deletions+=Number(del)||0
+  }
+  return {project,repo,base,branch,mergeBase,head,stats,log:log?log.split('\n'):[],diff:diff('--stat')}
+}
