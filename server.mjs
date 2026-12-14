@@ -1,19 +1,27 @@
 ﻿import {createServer} from 'node:http'
+import {execFile} from 'node:child_process'
 import {readFileSync} from 'node:fs'
 import {dispatch} from './core/dispatch.mjs'
-const host='127.0.0.1',port=42731,origin=`http://${host}:${port}`
+
+const value=process.env.SPECFLOW_PORT??'42731'
+const port=Number(value)
+if(!/^[1-9][0-9]{3,4}$/.test(value)||port<1024||port>65535){
+  console.error('SPECFLOW_PORT 无效：请使用 1024 至 65535 的十进制整数，不含空格、符号或前导零。')
+  process.exit(1)
+}
+const host='127.0.0.1',authority=`${host}:${port}`,origin=`http://${authority}`
 const types={html:'text/html',css:'text/css',mjs:'text/javascript'}
-createServer(async(req,res)=>{
+const server=createServer(async(req,res)=>{
   const send=(status,obj)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(obj))}
   res.setHeader('Cache-Control','no-store')
   res.setHeader('X-Content-Type-Options','nosniff')
   res.setHeader('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'")
   try {
-    if(req.headers.host!==`${host}:${port}`)return send(403,{error:'仅支持本机地址'})
+    if(req.headers.host!==authority)return send(403,{error:'仅支持本机地址'})
     if(req.method==='POST' && req.url==='/api'){
       if(req.headers.origin!==origin||req.headers['x-specflow']!=='1')return send(403,{error:'请从本机工作台操作'})
       const chunks=[];let size=0
-      for await(const c of req){if((size+=c.length)>4*1024*1024)return send(413,{error:'请求超过4MiB'});chunks.push(c)}
+      for await(const c of req){if((size+=c.length)>16*1024*1024)return send(413,{error:'请求超过16MiB'});chunks.push(c)}
       const {action,data}=JSON.parse(Buffer.concat(chunks).toString())
       return send(200,{result:dispatch(action,data)??null})
     }
@@ -22,4 +30,21 @@ createServer(async(req,res)=>{
     const body=readFileSync('web'+path)
     res.writeHead(200,{'Content-Type':types[path.split('.').pop()]+'; charset=utf-8'});res.end(body)
   }catch(e){send(400,{error:e.message})}
-}).listen(port,host,()=>console.log(`SpecFlow  ${origin}  | Ctrl+C 停止`))
+})
+server.on('error',err=>{
+  if(err.code==='EADDRINUSE') console.error(`${authority} 端口已被占用，请检查已有实例或设置 SPECFLOW_PORT 更换端口。`)
+  else console.error(`无法监听 ${authority}：${err.message}`)
+  process.exitCode=1
+})
+server.listen(port,host,()=>{
+  if(process.argv[2]==='--check-port'){
+    console.log(`SpecFlow 端口可用：${authority}`)
+    return server.close()
+  }
+  console.log(`SpecFlow  ${origin}  | Ctrl+C 停止`)
+  if(process.argv[2]==='--open-browser'){
+    execFile('cmd.exe',['/d','/c','start',`${origin}/`],{windowsHide:true},err=>{
+      if(err) console.error(`无法自动打开浏览器，请手动访问 ${origin}/`)
+    })
+  }
+})

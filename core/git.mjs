@@ -154,6 +154,15 @@ function target(root,path){
   }
   return safe(join(root,path),true)
 }
+function attachment(path){return /^requirements\/(?:[^/]+\/){3}cases\/attachments\/[^/]+\/[0-9a-f-]{36}\.b64$/.test(path)}
+export function readAttachment(path,size){
+  const {root}=settings()
+  repo(root)
+  check(attachment(path) && git(root,'ls-files','-z','--',path)===path+'\0','非受管附件')
+  const file=target(root,path)
+  check(stat(file)?.size===4*Math.ceil(size/3),'附件不存在或长度不符')
+  return readFileSync(file).toString('latin1')
+}
 export function readFiles(){
   const {root}=settings()
   const files={}
@@ -177,14 +186,14 @@ export function saveFiles(files,head,message){
   let prompt=false
   const writes=paths.map(path=>{
     if(path.startsWith(`users/${user}/`) && /^users\/[^/]+\/[^/]+\.md$/.test(path)) prompt=true
-    else check(managed(path),'不允许写入此路径')
+    else check(managed(path)||attachment(path),'不允许写入此路径')
     check(typeof files[path]==='string','文件内容必须为文本')
-    return [target(root,path),files[path]]
+    return [target(root,path),files[path],attachment(path)?'wx':'w']
   })
   check(prompt || (typeof message==='string' && message.trim() && !message.includes('\0')),'提交信息不能为空')
-  for(const [file,text] of writes){
+  for(const [file,text,flag] of writes){
     mkdirSync(dirname(file),{recursive:true})
-    writeFileSync(safe(file,true),text)
+    writeFileSync(safe(file,true),text,{flag})
   }
   check(current(root)===branch && headOf(root)===head,'分支或 HEAD 已变化，请检查工作区')
   git(root,'add','--',...paths)

@@ -1,7 +1,7 @@
 ﻿import {readFileSync as read} from 'node:fs'
 import {fileURLToPath} from 'node:url'
 import {gitAction,gitState} from './git.mjs'
-import {mutate,snapshot} from './model.mjs'
+import {attachment,mutate,snapshot} from './model.mjs'
 import {context,roots,configure,compare} from './context.mjs'
 
 const appRoot=fileURLToPath(new URL('../',import.meta.url))
@@ -15,6 +15,7 @@ export function dispatch(action,data={}) {
       return {root,branch,head,writable,items}
     }
     case 'mutate': return mutate(data) ?? {head:gitState().head}
+    case 'attachment': return attachment(data)
     case 'context': return context(snapshot(),data.code)
     case 'roots': return configure(data.roots)
     case 'compare': return compare(snapshot(),data)

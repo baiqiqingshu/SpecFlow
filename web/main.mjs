@@ -1,4 +1,5 @@
 ﻿import {render as entities} from './entities.mjs'
+import {render as cases} from './cases.mjs'
 import {render as docs} from './docs.mjs'
 
 const $ = id => document.getElementById(id)
@@ -21,28 +22,85 @@ async function api(action,data={}) {
   return body.result
 }
 async function copy(text) {
-  try { await navigator.clipboard.writeText(text); toast('已复制到剪贴板') }
-  catch { toast('剪贴板不可用，请手动选择并复制') }
+  try {
+    await navigator.clipboard.writeText(text)
+  } catch {
+    const active = document.activeElement
+    const field = document.createElement('textarea')
+    field.className = 'copy-buffer'
+    field.readOnly = true
+    field.value = text
+    field.setAttribute('aria-label','待复制内容')
+    const host = active?.closest('dialog') || document.body
+    host.append(field)
+    field.focus({preventScroll:true})
+    field.select()
+    let copied = false
+    try { copied = document.execCommand('copy') } catch {}
+    if (!copied) {
+      const dialog = document.createElement('dialog')
+      dialog.setAttribute('aria-labelledby','copy-title')
+      dialog.innerHTML = `<form method="dialog" class="stack"><h2 id="copy-title">请手动复制</h2><div class="muted">按 Ctrl+C 或 ⌘C，触屏设备可长按复制。</div><div class="row"><button type="button">全选</button><button class="primary">关闭</button></div></form>`
+      field.className = ''
+      field.rows = 8
+      dialog.querySelector('.row').before(field)
+      dialog.querySelector('button').onclick = ()=>{ field.focus(); field.select() }
+      host.append(dialog)
+      dialog.onclose = ()=>{ dialog.remove(); active?.focus({preventScroll:true}) }
+      dialog.showModal()
+      field.focus()
+      field.select()
+      return false
+    }
+    field.remove()
+    active?.focus({preventScroll:true})
+  }
+  toast('已复制到剪贴板')
+  return true
 }
-async function refresh() {
+let guard
+function beforeLeave(event) {
+  if (guard?.() === false) {
+    event.preventDefault()
+    event.returnValue = true
+  }
+}
+function setGuard(fn) {
+  guard = fn
+  if (guard) window.addEventListener('beforeunload',beforeLeave)
+  else window.removeEventListener('beforeunload',beforeLeave)
+}
+async function refresh(source) {
   const next = await api('state')
+  if (source && !source.isConnected) return
   if (s?.root !== next.root) code = path = undefined
   s = next
   if (!s.root && page !== 'settings') page = 'git'
   render()
 }
 async function reload() {
+  if ($('refresh').disabled || guard?.() === false) return
+  $('refresh').disabled = true
+  view.inert = true
   try { await refresh() } catch(e) {
     if (!s) view.textContent = `无法加载工作区：${e.message}。请检查服务后刷新。`
     toast(e.message)
+  } finally {
+    $('refresh').disabled = view.inert = false
   }
 }
 function go(next,selected=code,file) {
+  if (view.inert || guard?.() === false) return false
   page = !s.root && next !== 'settings' ? 'git' : next
   code = selected
   path = file
   render()
   window.scrollTo(0,0)
+  const target = view.querySelector('.en-layout>.en-stack') || view
+  target.tabIndex = -1
+  target.focus({preventScroll:true})
+  if (target !== view) target.firstElementChild.scrollIntoView({block:'nearest'})
+  return true
 }
 function render() {
   document.title = `${pages[page]} · SpecFlow`
@@ -50,17 +108,22 @@ function render() {
   $('nav').innerHTML = Object.entries(pages).map(([key,label],i)=>`${groups[key]?`<small>${groups[key]}</small>`:''}<button data-page="${key}" ${key===page?'aria-current="page"':''} ${!s.root && !['git','settings'].includes(key)?'disabled':''}><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="${icons[i]}"/></svg>${label}</button>`).join('')
   $('identity').innerHTML = `<b>${esc(s.user || '本地工作区')}</b><br>${esc(s.root || '尚未连接仓库')}`
   $('branch').hidden = false
-  $('branch').textContent = s.root ? `${s.branch || '未检出'} · ${s.dirty?'有改动':s.writable?'可写':'只读'}` : '连接仓库'
+  $('branch').querySelector('span').textContent = s.root ? `${s.branch || '未检出'} · ${s.dirty?'有改动':s.writable?'可写':'只读'}` : '连接仓库'
+  $('branch').title = `Git 仓库：${$('branch').textContent.trim()}`
+  const current = $('nav').querySelector('[aria-current]')
+  if ($('nav').scrollWidth > $('nav').clientWidth) current?.scrollIntoView({block:'nearest',inline:'nearest'})
   const snapshot = s
-  const save = async data => {
-    if (!snapshot.writable || snapshot !== s) throw Error('工作区只读或已变化，请刷新后重试')
-    await api('mutate',{...data,head:snapshot.head})
-    await refresh()
-  }
-  const ctx = {s,page,code,path,go,api,save,copy,esc,toast}
   const el = document.createElement('div')
+  const save = async data => {
+    if (!snapshot.writable || snapshot !== s || !el.isConnected) throw Error('工作区只读或已变化，请刷新后重试')
+    await api('mutate',{...data,head:snapshot.head})
+    if (el.isConnected) await refresh(el)
+  }
+  const ctx = {s,page,code,path,go,api,save,copy,esc,toast,setGuard(fn) { if (el.isConnected) setGuard(fn) }}
+  setGuard(null)
   view.replaceChildren(el)
   if (['home','projects','needs'].includes(page)) entities(el,ctx)
+  else if (page==='cases') cases(el,ctx)
   else if (page==='git') git(el)
   else if (page==='settings') settings(el,save)
   else if (page==='skills') skills(el)
@@ -82,14 +145,27 @@ function submit(form,fn) {
   }
 }
 function intro(title,detail) {
-  return `<div class="intro"><h1>${title}</h1><div class="muted">${detail}</div></div>`
+  return `<div class="intro"><h2>${title}</h2><div class="muted">${detail}</div></div>`
+}
+function onboarding() {
+  return `<section class="card setup">
+    <div><h2>接入内网项目</h2><ol>
+      <li>已有规格仓，填本机路径和用户标识后打开。</li>
+      <li>只有内网 Git 地址，选空目录克隆；新团队可直接初始化空目录。</li>
+      <li>创建个人分支，再新建项目、拆分需求并关联用例。保存会提交到本地，推送需手动操作。</li>
+    </ol></div>
+    <div class="stack"><h2>先体验会议室预约示例</h2>
+      <div class="muted">仅在无配置时运行：<code>.local/git.json</code> 和 <code>.local/demo-repo</code> 均须不存在。请在应用目录 <code>${esc(s.appRoot)}</code> 打开 PowerShell，按版本运行一条命令，完成后点击「刷新」。</div>
+      <div class="demo-command"><span>发行包</span><code>$env:Path = "$PWD\\runtime\\git\\cmd;$env:Path"; .\\runtime\\node.exe demo.mjs</code><button type="button" aria-label="复制发行包示例命令">复制</button></div>
+      <div class="demo-command"><span>源码版</span><code>node demo.mjs</code><button type="button" aria-label="复制源码版示例命令">复制</button></div>
+    </div></section>`
 }
 const option = (value,label=value,selected=false) => `<option value="${esc(value)}" ${selected?'selected':''}>${esc(label)}</option>`
 const pre = text => `<pre class="output">${esc(text)}</pre>`
 function git(el) {
   const locked = s.dirty || !s.head ? 'disabled' : ''
   const prefix = `users/${s.user}/`
-  el.innerHTML = `<div class="stack">${intro(s.root?'规格仓库':'连接第一个规格仓库',!s.root?'打开已有仓库，或选择空目录初始化 / 克隆。随后创建个人分支，再新建项目。':s.dirty?'工作区有未提交变更，请先在本地处理，再刷新。':!s.head?'仓库暂无提交，请先在本地创建首个提交。':!s.writable?'当前分支只读，请创建或切换到自己的个人分支。':'个人分支可写，保存内容时会自动提交到本地。')}
+  el.innerHTML = `<div class="stack">${!s.root ? onboarding() : intro('规格仓库',s.dirty?'工作区有未提交变更，请先在本地处理，再刷新。':!s.head?'仓库暂无提交，请先在本地创建首个提交。':!s.writable?'当前分支只读，请创建或切换到自己的个人分支。':'个人分支可写，保存内容时会自动提交到本地。')}
     ${s.root?`<section class="card stack"><div class="toolbar"><h2>${esc(s.branch)}</h2><span class="badge">${s.writable?'可写':'只读'}</span></div>
       <div>${esc(s.root)}<div class="muted">origin · ${esc(s.remote || '未配置')}　HEAD · ${esc(s.head?.slice(0,10) || '无')}</div></div>
       <div class="grid"><form class="stack"><label>本地分支<select name="branch">${s.branches.map(b=>option(b,b,b===s.branch)).join('')}</select></label><button value="switch" ${locked}>切换分支</button></form>
@@ -102,6 +178,7 @@ function git(el) {
       <div class="row"><button class="primary" value="open">打开已有仓库</button><button value="init">初始化空目录</button><button value="clone">克隆 master</button></div></form>
     </details>
     ${s.root?`<div class="grid"><section class="card"><h2>最近提交</h2>${pre(s.log.join('\n')||'暂无提交')}</section><section class="card"><h2>变更概览</h2>${pre(s.diff||'暂无差异')}</section></div>`:''}</div>`
+  for (const button of el.querySelectorAll('.demo-command button')) button.onclick=()=>copy(button.previousElementSibling.textContent)
   if ($('first')) $('first').onclick=()=>go('projects')
   const labels = {open:'打开仓库并设置身份',init:'初始化仓库并创建首次提交',clone:'克隆仓库',switch:'切换分支',create:'创建并切换到个人分支',sync:'同步并合并到当前分支',push:'推送当前分支到 origin'}
   for (const form of el.querySelectorAll('form')) submit(form,async (data,action)=>{
@@ -110,28 +187,43 @@ function git(el) {
     if (action==='open') delete data.url
     if (!data.root) data.head=s.head
     if (!confirm(`确认${labels[action]}？\n${data.root || s.root}\n${data.user || data.branch || s.branch}\n${data.url || ''}`)) return
-    try { await api(action,data) } finally { if(!data.root) await reload() }
-    if (data.root) await refresh()
+    try { await api(action,data) } finally { if(!data.root && el.isConnected) await reload() }
+    if (data.root && el.isConnected) await refresh(el)
     toast('Git 操作完成')
   })
 }
 function settings(el,save) {
-  el.innerHTML = `<div class="stack">${intro('本机偏好','搜索目录仅保存在本机，用于匹配项目的代码仓和配置仓。')}
-    <form class="card stack" id="roots"><label>仓库搜索目录<textarea name="roots" rows="6" placeholder="每行一个本地绝对目录">${esc(s.roots.join('\n'))}</textarea></label><div class="row"><button class="primary">保存目录</button><span class="muted">清空后保存可停止匹配</span></div></form>
+  el.innerHTML = `<div class="grid preferences">
+    <form class="card stack" id="roots"><h2>仓库搜索目录</h2><div class="muted">仅保存在本机，用于匹配项目的代码仓和配置仓。</div>
+    <label>本地绝对路径，每行一个<textarea name="roots" rows="6" placeholder="例如 D:\\WorkProject">${esc(s.roots.join('\n'))}</textarea></label><div class="row"><button class="primary">保存目录</button><span class="muted">清空后保存可停止匹配</span></div></form>
     <form class="card stack" id="prompt"><h2>个人提示词</h2><div class="muted">仅新增，不列出历史内容。${s.writable?'保存将提交到个人分支。':'请先切换到可写个人分支。'}</div>
-    <fieldset class="stack" ${s.writable?'':'disabled'}><label>名称<input required name="name"></label><label>内容<textarea required name="text" rows="5"></textarea></label><div><button>保存提示词</button></div></fieldset></form></div>`
+    <fieldset class="stack" ${s.writable?'':'disabled'}><label>名称<input required name="name"></label><label>内容<textarea required name="text" rows="4"></textarea></label><div><button class="primary">保存提示词</button></div></fieldset></form></div>`
+  const rootsField = $('roots').elements.roots
+  const prompt = $('prompt')
+  const dirty = field => field.value !== field.defaultValue
+  el.oninput = ()=>setGuard(dirty(rootsField) || [...prompt.querySelectorAll('input,textarea')].some(dirty)
+    ? ()=>confirm('放弃未保存的设置？') : null)
   submit($('roots'),async ({roots})=>{
-    await api('roots',{roots:roots.split(/\r?\n/).map(x=>x.trim()).filter(Boolean)})
-    await refresh(); toast('搜索目录已保存')
+    const paths = roots.split(/\r?\n/).map(x=>x.trim()).filter(Boolean)
+    const saved = await api('roots',{roots:paths})
+    if (!el.isConnected) return
+    s.roots = saved
+    rootsField.defaultValue = rootsField.value = saved.join('\n')
+    el.oninput()
+    toast('搜索目录已保存')
   })
-  submit($('prompt'),async data=>{await save({op:'prompt',...data}); toast('已保存个人提示词')})
+  submit(prompt,async data=>{
+    if (dirty(rootsField)) throw Error('请先保存修改过的搜索目录')
+    await save({op:'prompt',...data})
+    toast('已保存个人提示词')
+  })
 }
 function skills(el) {
   const targets = s.items.filter(i=>['project','ar'].includes(i.type))
   const flows = s.workflows
   const root = s.appRoot.replaceAll('\\','/').replace(/\/+$/,'')
   el.innerHTML = `<div class="stack">${intro('Skill 指令助手','选择工作流和目标编号，预览上下文后复制到 Agent。此处不会执行指令。')}
-    <div class="split"><div class="card stack" id="flows">${flows.map((w,i)=>`<button data-index="${i}"><small>${esc(w.stage)} · ${esc(w.id)}</small>${esc(w.title)}</button>`).join('')}</div>
+    <div class="split"><nav aria-label="工作流列表" class="card stack" id="flows">${flows.map((w,i)=>`<button data-index="${i}"><small>${esc(w.stage)} · ${esc(w.id)}</small>${esc(w.title)}</button>`).join('') || '<div class="muted">暂无可用工作流</div>'}</nav>
     <div class="stack"><section class="card stack"><label>项目或 AR 编号<input list="targets" id="target" autocomplete="off" placeholder="选择或输入编号" value="${esc(targets.find(t=>t.code===code)?.code || targets[0]?.code)}"></label>
     <datalist id="targets">${targets.map(t=>option(t.code,t.title)).join('')}</datalist>
     <div id="description"></div><textarea id="command" aria-label="指令预览" rows="10" readonly></textarea>
@@ -154,9 +246,12 @@ function skills(el) {
       ...context.requirements.map(a=>`${a.code} ${a.title} · 未覆盖 AC：${a.uncovered.join('、')||'无'}`),
       ...context.projects.flatMap(p=>p.repositories.map(r=>`${p.code}/${r.id} · ${r.root||r.state} · ${r.base} → ${r.branch}`))
     ] : []
-    command.value = [`/sf ${w.id} ${key}`,`读取 Skill：${root}/.agents/skills/sf/SKILL.md`,`CLI：node "${root}/cli.mjs" list`,
+    command.value = [`/sf ${w.id} ${key}`,`读取 Skill：${root}/.agents/skills/sf/SKILL.md`,
+      `执行 CLI 前，请在应用目录（${s.appRoot}）打开 PowerShell，先检查随包的 Node 和 Git。两者均存在时，仅在当前终端将其目录临时置于 PATH 最前；源码版沿用系统环境。`,
+      `if ((Test-Path -LiteralPath './runtime/node.exe' -PathType Leaf) -and (Test-Path -LiteralPath './runtime/git/cmd/git.exe' -PathType Leaf)) { $env:Path = "$PWD\\runtime;$PWD\\runtime\\git\\cmd;$env:Path" }`,
+      '在同一终端执行 CLI：node ./cli.mjs list',
       `规格仓：${s.root} · 分支：${s.branch}`,`输入：${inputs}；产出：${w.output}`,
-      `已有项目或 AR 请运行 node "${root}/cli.mjs" context ${key}`,
+      `已有项目或 AR 请运行 node ./cli.mjs context '${key.replaceAll("'","''")}'`,
       '上下文清单：项目索引、业务规则、模板、AR 文档、验收覆盖与关联仓库。',...list.map(x=>`- ${x}`),
       '先核对仓库与分支，未经授权不推送、不部署。'].join('\n')
   }

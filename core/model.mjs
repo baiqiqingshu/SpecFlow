@@ -1,11 +1,15 @@
 import { randomUUID } from 'node:crypto'
 import { lstatSync } from 'node:fs'
 import { join } from 'node:path'
-import { gitState, readFiles, saveFiles } from './git.mjs'
+import { gitState, readAttachment, readFiles, saveFiles } from './git.mjs'
 
 const parents = { project: '', ir: '', sr: 'ir', ar: 'sr', case: 'ar', run: 'case' }
-const spec = ['index', 'rules', 'debt', 'evolution', 'architecture', 'features', 'examples', 'cases', 'business-rules']
-const arDocs = ['requirement', 'design', 'delivery', 'spec-delta']
+const spec = {
+  index: '规范索引', rules: '项目规则', debt: '技术债', evolution: '演进记录', architecture: '架构设计',
+  features: '功能清单', examples: '示例', cases: '测试用例', 'business-rules': '业务规则'
+}
+const arDocs = { requirement: '需求说明', design: '设计方案', delivery: '交付说明', 'spec-delta': '规范变更' }
+const uploadLimit = 8 * 1024 * 1024
 const templates = '.specflow/templates'
 const fields = ['parent','externalId','status','module','steps','expected','example','result','evidence']
 
@@ -41,6 +45,41 @@ function itemPath({ type, code, parent }, index) {
   if (type === 'run') return `${base.slice(0, base.lastIndexOf('/'))}/verification/${code}.json`
   return `${base}/${code}/${type}.json`
 }
+function attachmentMeta(item, { id, name, size, path }) {
+  check(typeof id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id), '附件 ID 无效')
+  check(typeof name === 'string' && name && name === name.trim() && Buffer.byteLength(name) <= 255 &&
+    !/[\\/:*?"<>|\p{Cc}\p{Cf}\p{Cs}]|\.$/u.test(name) && !/^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]) *(?:\.|$)/i.test(name), '附件文件名无效')
+  check(Number.isInteger(size) && size >= 0 && size <= uploadLimit, '附件大小无效')
+  const expected = `${directory(item)}/attachments/${item.code}/${id}.b64`
+  check(path === undefined || path === expected, '附件路径无效')
+  return { id, name, size, path: expected }
+}
+function decodedSize(base64) {
+  check(typeof base64 === 'string' && base64.length <= 4 * Math.ceil(uploadLimit / 3), '附件格式错误或超过 8 MiB')
+  const bytes = Buffer.from(base64, 'base64')
+  check(bytes.toString('base64') === base64, '附件必须是标准 Base64')
+  return bytes.length
+}
+function appendUploads(item, uploads, put) {
+  check(Array.isArray(uploads) && uploads.length <= 32, '单次最多上传 32 个附件')
+  let total = 0
+  for (const upload of uploads) {
+    const size = decodedSize(upload?.base64)
+    total += size
+    check(total <= uploadLimit, '单次附件总大小不能超过 8 MiB')
+    const meta = attachmentMeta(item, { id: randomUUID(), name: upload.name, size })
+    put(meta.path, upload.base64)
+    item.attachments.push(meta)
+  }
+}
+export function attachment({ code, id }) {
+  const item = snapshot().items.find(x => x.type === 'case' && x.code === code)
+  const meta = item?.attachments.find(a => a.id === id)
+  check(meta, '用例或附件不存在')
+  const base64 = readAttachment(meta.path, meta.size)
+  check(decodedSize(base64) === meta.size, '附件大小不符')
+  return { name: meta.name, base64 }
+}
 function normalize(input, index) {
   const { type, id } = input
   check(typeof type === 'string' && Object.hasOwn(parents, type), '无效类型')
@@ -58,6 +97,10 @@ function normalize(input, index) {
   if (type === 'case') check(item.steps.trim() && item.expected.trim(), '用例需要步骤和预期结果')
   if (type === 'run') check(['passed','failed','blocked'].includes(item.result), '运行结果无效')
   item.path = itemPath(item, index)
+  if (type === 'case') {
+    item.parentCase = input.parentCase === undefined ? '' : string(input.parentCase, '上级用例')
+    item.attachments = list(input.attachments ?? [], a => attachmentMeta(item, a), a => a.id)
+  }
   for (const field of ['createdBy','createdAt','updatedBy','updatedAt']) {
     if (input[field]) item[field] = string(input[field], field, true)
   }
@@ -67,11 +110,22 @@ function validate(items) {
   const index = new Map(items.map(x => [x.code, x]))
   check(new Set(items.map(x => x.code.normalize().toUpperCase())).size === items.length, '编号已存在')
   check(new Set(items.map(x => x.id)).size === items.length, 'ID 重复')
+  const checked = new Set()
   for (const x of items) {
     const parent = index.get(x.parent)
     check(parents[x.type] ? parent?.type === parents[x.type] : !x.parent, `${x.code} 父编号无效`)
     if (x.type === 'ar') check(x.projectIds.every(p => index.get(p)?.type === 'project'), `${x.code} 引用了不存在的项目`)
-    if (x.type === 'case') check(x.acIds.every(id => parent.ac.some(a => a.code === id)), `${x.code} 引用了不存在的验收标准`)
+    if (x.type !== 'case') continue
+    check(x.acIds.every(id => parent.ac.some(a => a.code === id)), `${x.code} 引用了不存在的验收标准`)
+    const chain = new Set()
+    let current = x
+    while (current.parentCase && !checked.has(current)) {
+      check(!chain.has(current), `${x.code} 上级用例不能成环`)
+      chain.add(current)
+      current = index.get(current.parentCase)
+      check(current?.type === 'case' && current.parent === x.parent, `${x.code} 上级用例必须在同一 AR 下`)
+    }
+    for (const item of chain) checked.add(item)
   }
 }
 
@@ -168,14 +222,15 @@ export function mutate(data) {
   }
   function initialize(item) {
     const project = item.type === 'project' ? item.code : item.projectIds[0]
-    for (const name of item.type === 'project' ? spec : arDocs) {
+    for (const [name, title] of Object.entries(item.type === 'project' ? spec : arDocs)) {
       const path = `${directory(item)}/${item.type === 'project' ? 'spec/' : ''}${name}.md`
       const local = project && files[`projects/${project}/templates/${name}.md`]
-      const body = (local ?? files[`${templates}/${name}.md`])?.replace(front, '') ?? `# ${item.title} · ${name}\n`
+      const body = (local ?? files[`${templates}/${name}.md`])?.replace(front, '') ?? `# ${item.title} · ${title}\n`
       put(path, documentText(path, undefined, body, user, now))
     }
   }
   validate(items)
+  if (data.uploads !== undefined) check(data.op === 'upsert', '只能在保存用例时上传附件')
   switch (data.op) {
     case 'upsert': {
       const input = data.item
@@ -183,13 +238,17 @@ export function mutate(data) {
       const old = input.id ? items.find(x => x.id === input.id) : undefined
       check(!input.id || old, '条目不存在')
       const id = old?.id ?? randomUUID()
-      const draft = { ...old, ...input, id }
+      const draft = { ...old, ...input, id, attachments: old?.attachments }
       if (!old && !draft.code && ['case','run'].includes(draft.type)) draft.code = `${draft.type.toUpperCase()}-${id}`
       check(!old || draft.parent === old.parent, '不能修改父级')
       const item = normalize(draft, index)
       check(!old || old.path === item.path, '不能修改编号或类型')
       check(!input.path || input.path === item.path, '路径与编号不匹配')
       validate([...items.filter(x => x !== old), item])
+      if (data.uploads !== undefined) {
+        check(item.type === 'case', '只有用例支持附件')
+        appendUploads(item, data.uploads, put)
+      }
       record(item, !!old)
       if (!old && ['project','ar'].includes(item.type)) initialize(item)
       break

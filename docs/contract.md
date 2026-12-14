@@ -1,4 +1,28 @@
-﻿# v1 接口
-零依赖 Node 22+ .mjs，浏览器原生模块。仓内路径 / 分隔。core/git.mjs 导出同步 gitState() => {root,branch,branches:string[],head,writable,user,dirty,remote,log:string[],diff:string} 无仓 root 为空字符串；gitAction(action,data) action=open|init|clone|switch|create|sync|push 参数 {root,url,branch,user}；saveFiles(files,head,message) files 为 {path:完整文本}；readFiles() => {path:完整文本} 仅受管文本，排除 users。个人分支 users/<user>/<topic>。个人配置 .local/ 忽略。
-core/model.mjs 导出同步 snapshot() => {...gitState(),files,items}；mutate(data) 内部调 saveFiles。data={head,op:'upsert',item} 或 {head,op:'batch',code,mode:'add'|'remove'|'replace',projectIds} 或 {head,op:'doc',path,text} (text不含头部，自动保留/生成) 或 {head,op:'prompt',name,text}。items 为扁平数组。item={id,code,title,type:'project'|'ir'|'sr'|'ar'|'case'|'run',parent,externalId,status,projectIds, repositories:[{id,url,defaultBranch,kind:'code'|'config'}],mode:'light'|'standard'|'strict',ac:[{code,title}],acIds:string[],module,steps:string,expected,example,result,evidence,path}；新建无 id，parent 为父编号，projectIds 是项目编号，run.parent 为 case 编号，run.result=passed|failed|blocked。path 是 JSON 相对路径。每个项目创建 spec/index.md 等初始文件。AR 下 requirement.md design.md delivery.md 等。模板名同文档。仅项目和 AR 支持 templates? 约定全局 .specflow/templates/ 和 projects/<code>/templates/。用户目录提示词禁止枚举。
-web/main.mjs 传入 ctx={s:快照,code:选中编号,path:选中文档,go(page,code?,path?),save:async(data)=>void 自动带head刷新失败抛错,api:async(action,data)=>result,toast(msg),copy(text),esc(value):转义HTML}。页面模块 export function render(el,ctx) 自行绑定，page=home|projects|needs (web/entities.mjs) docs|cases|templates|knowledge (web/docs.mjs) git|skills|settings (main 实现)；ctx.page 当前页。全局CSS .card .row .grid .stack .muted .badge .primary .split(左260右自适应) .toolbar，标准 button input select textarea dialog table；独有CSS自行注入或同名css。ctx.go('skills',arCode) 进入上下文。所有输入需转义，s.writable=false 只读。
+# SpecFlow 0.2 接口
+
+## 工作区
+
+Node.js 22+ 原生模块，仓内相对路径用 `/`。`core/dispatch.mjs` 同时供本机服务和 CLI 使用。`state` 返回 `root,branch,branches,head,writable,user,dirty,remote,log,diff,files,items,roots,appRoot,workflows`。未连接时 `root` 为空。`files` 是受管文本，不含 `users/` 和附件正文。`list` 返回工作区标识、版本、写权限与实体，`context` 接受项目或 AR 编号。
+
+- `open/init/clone`：`{root,user,url?,branch?}`，打开已有仓默认切到 master，初始化或克隆使用空目录。
+- `switch/create`：`{head,branch}`，新建个人分支 `users/<user>/<topic>`。`sync/push`：`{head}`。
+- `mutate` 必须提交当前 `head`，在干净的本人分支写入并自动本地提交，失败时先检查工作树。`.local/` 保存本机状态，不随应用分发。
+
+## 数据与写入
+
+`mutate` 的操作按 `op` 区分：
+
+- `upsert`：`{head,op,item,uploads?}`。实体含 `type,code,title,id,path`，新建不传 id，更新保留 id、编号、父级和类型。类型为 project、ir、sr、ar、case、run。项目支持 `repositories:[{id,url,defaultBranch,kind}]` 和 `mode`（light、standard、strict）。IR → SR → AR 按 `parent` 编号相连，仅 AR 以 `projectIds` 关联项目、以 `ac:[{code,title}]` 保存验收条件。
+- `batch`：`{head,op,code,mode,projectIds}`，模式 add/remove/replace，仅修改目标需求及下级 AR 的关联。
+- `doc`：`{head,op,path,text}`，正文不含元数据，保存时保留或生成头部。项目 `projects/<code>/spec/`、AR `requirements/<IR>/<SR>/<AR>/` 下的 Markdown 使用稳定的文件名。模板优先 `projects/<code>/templates/`，其次 `.specflow/templates/`。
+- `prompt`：`{head,op,name,text}`，个人提示词不通过 state 枚举。
+
+## 用例和附件
+
+`case.parent` 指向 AR，`acIds` 只引用该 AR 的条件。`parentCase` 是同 AR 下的上级用例编号，缺省或空串为顶层，不能成环；不改变原 `cases/<code>.json` 路径。`steps`、`expected` 必填，`example` 为文字示例。`run.parent` 指向用例，结果 `passed/failed/blocked`，执行说明为 `evidence`。
+
+`uploads:[{name,base64}]` 仅用于保存用例，传标准 Base64，不带 data URL 前缀。单次最多 32 个、解码后合计 8 MiB，HTTP JSON 总上限 16 MiB。只追加，不接受客户端覆盖 `attachments`。返回元数据 `{id,name,size,path}`；正文存于 AR 的 `cases/attachments/<用例编号>/<UUID>.b64`，与用例同次提交。读取用 `POST /api`，`{action:'attachment',data:{code,id}}`，`result` 为 `{name,base64}`，不接收任意文件路径。普通快照不传附件正文。
+
+## 浏览器
+
+页面模块导出 `render(el,ctx)`。`web/entities.mjs` 负责工作台、项目和需求，`web/docs.mjs` 负责文档、知识和模板，`web/cases.mjs` 负责用例，其他页面和导航由 `web/main.mjs` 管理。`ctx` 提供 `s,page,code,path,go,save,api,toast,copy,esc,setGuard`；`save` 自动附带 head 并刷新。业务输入须转义，只读状态禁用写入。API 只允许本机同源 POST，请求头 `X-SpecFlow: 1`。监听地址固定为 `127.0.0.1`，默认端口 `42731`。环境变量 `SPECFLOW_PORT` 可指定 1024 至 65535 的十进制端口，预检、Host、Origin 和启动地址使用同一端口。

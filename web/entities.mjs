@@ -25,10 +25,13 @@ export function render(el, ctx) {
   const isProject = page === 'projects'
   const rows = isProject ? projects : needs
   const selected = rows.find(i => i.code === ctx.code) || rows[0]
+  const treeName = isProject ? '项目列表' : '需求树'
   const lock = s.writable ? '' : 'disabled title="当前分支只读"'
+  const icon = d => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`
+  const plus = icon('M5 12h14M12 5v14')
   const action = (key, text, code = '', primary = false, write = false) =>
-    `<button type="button" data-action="${key}" data-code="${h(code)}" class="${primary ? 'en-main' : ''}" ${write ? lock : ''}>${h(text)}</button>`
-  const add = (type, parent = '', primary = true) => action(`new-${type}`, `＋ 新建${type === 'project' ? '项目' : type.toUpperCase()}`, parent, primary, true)
+    `<button type="button" data-action="${key}" data-code="${h(code)}" class="${primary ? 'primary' : ''}" ${write ? lock : ''}>${key.startsWith('new-') || key === 'append' ? plus : ''}${h(text)}</button>`
+  const add = (type, parent = '', primary = true) => action(`new-${type}`, `新建${type === 'project' ? '项目' : type.toUpperCase()}`, parent, primary, true)
   const tag = value => `<span class="en-tag">${h(value)}</span>`
   const empty = text => `<div class="en-empty">${h(text)}</div>`
   const title = i => `<b>${h(i.code)}</b> ${h(i.title)}`
@@ -52,20 +55,21 @@ export function render(el, ctx) {
     const metrics = [['项目', projects.length, 'projects'], ['需求总数', needs.length, 'needs'], ['AR 需求', ars.length, 'needs', ars[0]?.code], ['AC 用例覆盖', total ? `${covered} / ${total}` : '—', 'cases']]
     const gaps = ars.filter((_, n) => !stats[n].entries.length || stats[n].count < stats[n].entries.length)
     return `<div class="en-metrics">${metrics.map(([name, value, key, code]) => `<button data-action="${key}" data-code="${h(code)}"><small>${name}</small><strong>${value}</strong></button>`).join('')}</div>
-      <div class="en-cols">${panel('项目概览', projects.map(p => `<button class="en-line" data-action="open" data-code="${h(p.code)}"><span>${title(p)}</span>${tag(`${linked(p).length} 条需求`)}</button>`).join('') || empty('新建项目，开始管理需求'), action('projects', '全部项目 →'))}
-      ${panel('待补齐验收标准或用例', gaps.length ? links(gaps) : empty('暂无待补齐的 AR'), action('needs', '需求树 →'))}</div>
+      <div class="en-cols">${panel('项目概览', projects.map(p => `<button class="en-line" data-action="open" data-code="${h(p.code)}"><span>${title(p)}</span>${tag(`${linked(p).length} 条需求`)}</button>`).join('') || empty('新建项目，开始管理需求'), action('projects', '全部项目'))}
+      ${panel('待补齐验收标准或用例', gaps.length ? links(gaps) : empty('暂无待补齐的 AR'), action('needs', '查看需求树'))}</div>
       ${panel('未关联项目的需求', links(needs.filter(i => !projectIds(i).length)), add('ir'))}`
   }
 
   function tree(query = '') {
     const matches = i => [i.code, i.title, i.externalId, i.status].join(' ').toLowerCase().includes(query.trim().toLowerCase())
-    const node = (i, depth) => {
-      const sub = isProject ? '' : children(i).map(c => node(c, depth + 1)).join('')
+    const node = i => {
+      const sub = isProject ? '' : children(i).map(node).join('')
       if (!matches(i) && !sub) return ''
+      const toggle = sub ? `<button type="button" class="en-toggle" data-action="toggle" aria-expanded="true" aria-label="${h(i.code)} 的下级需求">${icon('M9 5l7 7-7 7')}</button>` : ''
       const button = `<button class="en-node" data-action="open" data-code="${h(i.code)}" aria-current="${i === selected}"><span>${isProject ? '' : tag(i.type.toUpperCase())} ${h(i.code)}</span>${h(i.title)}</button>`
-      return sub ? `<details open><summary>${button}</summary><div>${sub}</div></details>` : `<div class="en-leaf">${button}</div>`
+      return `<div class="en-branch">${toggle}${button}</div>${sub ? `<div class="en-sub">${sub}</div>` : ''}`
     }
-    return rows.filter(i => isProject || !parentType[i.type] || byCode.get(i.parent)?.type !== parentType[i.type]).map(i => node(i, 0)).join('') || empty(query ? '没有匹配项' : '暂无数据')
+    return rows.filter(i => isProject || !parentType[i.type] || byCode.get(i.parent)?.type !== parentType[i.type]).map(node).join('') || empty(query ? '没有匹配项' : '暂无数据')
   }
 
   function detail(i) {
@@ -75,12 +79,14 @@ export function render(el, ctx) {
     const parent = byCode.get(i.parent)
     const info = `<div class="en-bar"><div>${tag(i.type.toUpperCase())} ${tag(i.status || '未设置状态')}</div><div class="en-tools">${tools}</div></div>
       <h2>${title(i)}</h2><div class="en-meta">外部编号：${h(i.externalId || '—')} ${parent ? action('open', `上级 · ${parent.code}`, parent.code) : ''}</div>`
-    const jumps = (isProject || ar ? action('docs', '查看文档', i.code) : '') + (ar ? action('skills', '生成上下文', i.code, true) + action('cases', '测试用例', i.code) : '')
+    const jumps = (isProject || ar ? action('docs', '查看文档', i.code) : '') +
+      (isProject || i.type === 'ir' ? action('cases', '用例树', i.code) : '') +
+      (ar ? action('skills', '生成上下文', i.code, true) + action('cases', '测试用例', i.code) : '')
     let body = `<section class="en-card">${info}${jumps ? `<div class="en-tools">${jumps}</div>` : ''}</section>`
     if (isProject) {
       const modes = { light: '轻量', standard: '标准', strict: '严格' }
       body += panel(`仓库 · ${modes[i.mode] || '标准'}模式`, list(i.repositories).map(r => `<div class="en-line"><span>${tag(r.kind === 'config' ? '配置' : '代码')} ${h(r.id)} · ${h(r.url)}</span><small>${h(r.defaultBranch)}</small></div>`).join('') || empty('尚未配置仓库'))
-      return body + panel('关联需求', links(linked(i)), action('needs', '需求树 →'))
+      return body + panel('关联需求', links(linked(i)), action('needs', '查看需求树'))
     }
     const countAR = descendants.get(i.code).length
     const batch = !ar && countAR ? action('batch', '批量关联', i.code, false, true) : ''
@@ -90,10 +96,10 @@ export function render(el, ctx) {
     return body + panel(`验收标准 · 已覆盖 ${count} / ${entries.length}`, `<small>按关联用例统计，共 ${tests.length} 个用例</small>` + (entries.map(a => `<div class="en-line"><span>${title(a)}</span>${a.tests.length ? tag(a.tests.map(t => t.code).join('、')) : '<span class="en-warn">未覆盖</span>'}</div>`).join('') || empty('编辑 AR 添加验收标准')))
   }
 
-  const heading = { home: '工作台', projects: '项目管理', needs: '需求管理' }[page]
-  root.innerHTML = `<header class="en-bar"><div><h2>${heading}</h2><small>${h(s.branch || '未打开仓库')} · ${s.writable ? '可编辑' : '只读'}</small></div><div class="en-tools">${archive}${add(page === 'needs' ? 'ir' : 'project')}</div></header>` +
+  const heading = page === 'home' ? '研发概览' : `${treeName} · ${rows.length}`
+  root.innerHTML = `<header class="en-bar"><h2>${heading}</h2><div class="en-tools">${!s.writable ? action('git', '切换可写分支') : ''}${archive}${add(page === 'needs' ? 'ir' : 'project')}</div></header>` +
     (!s.root ? panel('连接项目仓库', empty('打开、初始化或克隆 Git 仓库后开始工作'), action('git', '仓库管理', '', true)) : page === 'home' ? home() :
-      `<div class="en-layout"><aside class="en-card"><input type="search" aria-label="搜索" placeholder="搜索编号、标题、外部编号"><nav>${tree()}</nav></aside><div class="en-stack">${detail(selected)}</div></div>`)
+      `<div class="en-layout"><aside class="en-card"><input type="search" aria-label="搜索${treeName}" placeholder="搜索编号、标题、外部编号"><nav aria-label="${treeName}">${tree()}</nav></aside><div class="en-stack">${detail(selected)}</div></div>`)
   root.querySelector('input[type=search]')?.addEventListener('input', e => { root.querySelector('nav').innerHTML = tree(e.target.value) })
 
   const field = (label, name, value = '', attrs = '') => `<label>${label}<input name="${name}" value="${h(value)}" ${attrs}></label>`
@@ -102,10 +108,20 @@ export function render(el, ctx) {
   function modal(name, fields, payload) {
     if (!s.writable) return
     const dialog = document.createElement('dialog')
-    dialog.innerHTML = `<form class="en-stack"><h2>${h(name)}</h2>${fields}<div role="alert" class="en-warn"></div><div class="en-tools"><button type="button" data-action="cancel">取消</button><button type="submit" class="en-main">保存</button></div></form>`
+    dialog.setAttribute('aria-labelledby', 'en-dialog-title')
+    dialog.innerHTML = `<form class="en-stack"><h2 id="en-dialog-title">${h(name)}</h2>${fields}<div role="alert" class="en-warn"></div><div class="en-tools"><button type="button" data-action="cancel">取消</button><button type="submit" class="primary">保存</button></div></form>`
     root.append(dialog)
-    dialog.onclose = () => dialog.remove()
     const form = dialog.querySelector('form')
+    const state = () => JSON.stringify([...new FormData(form)])
+    const initial = state()
+    const discard = () => !form.querySelector('[type=submit]').disabled && (state() === initial || confirm('放弃未保存的修改？'))
+    ctx.setGuard(discard)
+    dialog.oncancel = event => { if (!discard()) event.preventDefault() }
+    dialog.onclose = () => { ctx.setGuard(null); dialog.remove() }
+    form.querySelector('[data-action=cancel]').onclick = event => {
+      event.stopPropagation()
+      if (discard()) dialog.close()
+    }
     form.onsubmit = async event => {
       event.preventDefault()
       const submit = form.querySelector('[type=submit]')
@@ -142,7 +158,7 @@ export function render(el, ctx) {
       if (type === 'ar') fields += `<div>关联项目${checks(list(current.projectIds))}</div>`
     }
     const kind = p ? 'repositories' : 'ac'
-    if (p || type === 'ar') fields += `<div><div class="en-bar">${p ? '项目仓库' : '验收标准'}${action('append', '＋ 添加', kind)}</div><div class="en-rows">${list(current[kind]).map(v => repeatRow(kind, v)).join('')}</div></div>`
+    if (p || type === 'ar') fields += `<div><div class="en-bar">${p ? '项目仓库' : '验收标准'}${action('append', '添加', kind)}</div><div class="en-rows">${list(current[kind]).map(v => repeatRow(kind, v)).join('')}</div></div>`
     modal(`${item ? '编辑' : '新建'}${labels[type]}${p ? '' : ` · ${type.toUpperCase()}`}`, fields, (get, data, form) => {
       const value = { ...current, type, code: get('code'), title: get('title'), externalId: get('externalId'), status: get('status') }
       if (!value.code || !value.title) throw Error('编号和标题不能为空')
@@ -169,9 +185,24 @@ export function render(el, ctx) {
     if (!btn || btn.disabled) return
     const { action: key, code } = btn.dataset
     const i = byCode.get(code)
-    if (key === 'cancel') return btn.closest('dialog').close()
-    if (key === 'remove') return btn.closest('.en-repeat').remove()
-    if (key === 'append') return btn.closest('form').querySelector('.en-rows').insertAdjacentHTML('beforeend', repeatRow(code))
+    if (key === 'toggle') {
+      const sub = btn.parentElement.nextElementSibling
+      sub.hidden = !sub.hidden
+      btn.setAttribute('aria-expanded', String(!sub.hidden))
+      return
+    }
+    if (key === 'remove') {
+      const row = btn.closest('.en-repeat')
+      const target = row.nextElementSibling?.querySelector('input') || btn.form.querySelector('[data-action=append]')
+      row.remove()
+      return target.focus()
+    }
+    if (key === 'append') {
+      const rows = btn.form.querySelector('.en-rows')
+      rows.insertAdjacentHTML('beforeend', repeatRow(code))
+      return rows.lastElementChild.querySelector('input').focus()
+    }
+    if (key === 'cases') return ctx.go('cases', code)
     if (key === 'open') return ctx.go(i.type === 'project' ? 'projects' : 'needs', code)
     if (key === 'edit') return editor(i.type, i)
     if (key.startsWith('new-')) return editor(key.slice(4), null, i)
