@@ -1,0 +1,198 @@
+﻿import {render as entities} from './entities.mjs'
+import {render as docs} from './docs.mjs'
+
+const $ = id => document.getElementById(id)
+const view = $('view')
+const pages = {home:'工作台',projects:'项目管理',needs:'需求管理',docs:'文档中心',cases:'测试用例',knowledge:'项目知识',templates:'模板管理',skills:'Skill 工作流',git:'Git 仓库',settings:'本机设置'}
+const groups = {home:'研发空间',knowledge:'知识与规范',git:'工作区'}
+const icons = ['M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z','M2 6V4h8l3 3h9v13H2z M2 10h20','M9 5h12M9 12h12M9 19h12M3 5h1M3 12h1M3 19h1','M5 2h9l5 5v15H5z M14 2v6h5M9 12h6M9 16h6','M4 4h16v16H4z M8 12l3 3 6-7','M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14','M3 4h18v16H3z M3 10h18M10 10v10','M13 2L4 14h7l-1 8 10-13h-8z','M6 3v13m0 0a3 3 0 1 0 .1 0M18 9a3 3 0 1 0-.1 0M18 9q0 6-12 7','M3 7h5m4 0h9M3 17h10m4 0h4M8 5h4v4H8zM13 15h4v4h-4z']
+const esc = value => String(value ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
+let s, code, path, page = 'home', timer, workflow
+function toast(message) {
+  clearTimeout(timer)
+  $('notice').textContent = message
+  $('notice').hidden = false
+  timer = setTimeout(()=> $('notice').hidden = true,4500)
+}
+async function api(action,data={}) {
+  const res = await fetch('/api',{method:'POST',headers:{'Content-Type':'application/json','X-SpecFlow':'1'},body:JSON.stringify({action,data})})
+  const body = await res.json()
+  if (!res.ok || body.error) throw Error(body.error || `请求失败 ${res.status}`)
+  return body.result
+}
+async function copy(text) {
+  try { await navigator.clipboard.writeText(text); toast('已复制到剪贴板') }
+  catch { toast('剪贴板不可用，请手动选择并复制') }
+}
+async function refresh() {
+  const next = await api('state')
+  if (s?.root !== next.root) code = path = undefined
+  s = next
+  if (!s.root && page !== 'settings') page = 'git'
+  render()
+}
+async function reload() {
+  try { await refresh() } catch(e) {
+    if (!s) view.textContent = `无法加载工作区：${e.message}。请检查服务后刷新。`
+    toast(e.message)
+  }
+}
+function go(next,selected=code,file) {
+  page = !s.root && next !== 'settings' ? 'git' : next
+  code = selected
+  path = file
+  render()
+  window.scrollTo(0,0)
+}
+function render() {
+  document.title = `${pages[page]} · SpecFlow`
+  $('title').textContent = pages[page]
+  $('nav').innerHTML = Object.entries(pages).map(([key,label],i)=>`${groups[key]?`<small>${groups[key]}</small>`:''}<button data-page="${key}" ${key===page?'aria-current="page"':''} ${!s.root && !['git','settings'].includes(key)?'disabled':''}><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="${icons[i]}"/></svg>${label}</button>`).join('')
+  $('identity').innerHTML = `<b>${esc(s.user || '本地工作区')}</b><br>${esc(s.root || '尚未连接仓库')}`
+  $('branch').hidden = false
+  $('branch').textContent = s.root ? `${s.branch || '未检出'} · ${s.dirty?'有改动':s.writable?'可写':'只读'}` : '连接仓库'
+  const snapshot = s
+  const save = async data => {
+    if (!snapshot.writable || snapshot !== s) throw Error('工作区只读或已变化，请刷新后重试')
+    await api('mutate',{...data,head:snapshot.head})
+    await refresh()
+  }
+  const ctx = {s,page,code,path,go,api,save,copy,esc,toast}
+  const el = document.createElement('div')
+  view.replaceChildren(el)
+  if (['home','projects','needs'].includes(page)) entities(el,ctx)
+  else if (page==='git') git(el)
+  else if (page==='settings') settings(el,save)
+  else if (page==='skills') skills(el)
+  else docs(el,ctx)
+}
+$('nav').onclick = e => { const btn=e.target.closest('button'); if(btn) go(btn.dataset.page) }
+$('branch').onclick = ()=>go('git')
+$('refresh').onclick = reload
+
+function submit(form,fn) {
+  form.onsubmit = async e => {
+    e.preventDefault()
+    if (form.inert) return
+    const data = Object.fromEntries(new FormData(form))
+    form.inert = true
+    try { await fn(data,e.submitter?.value) }
+    catch(err) { toast(err.message) }
+    finally { form.inert = false }
+  }
+}
+function intro(title,detail) {
+  return `<div class="intro"><h1>${title}</h1><div class="muted">${detail}</div></div>`
+}
+const option = (value,label=value,selected=false) => `<option value="${esc(value)}" ${selected?'selected':''}>${esc(label)}</option>`
+const pre = text => `<pre class="output">${esc(text)}</pre>`
+function git(el) {
+  const locked = s.dirty || !s.head ? 'disabled' : ''
+  const prefix = `users/${s.user}/`
+  el.innerHTML = `<div class="stack">${intro(s.root?'规格仓库':'连接第一个规格仓库',!s.root?'打开已有仓库，或选择空目录初始化 / 克隆。随后创建个人分支，再新建项目。':s.dirty?'工作区有未提交变更，请先在本地处理，再刷新。':!s.head?'仓库暂无提交，请先在本地创建首个提交。':!s.writable?'当前分支只读，请创建或切换到自己的个人分支。':'个人分支可写，保存内容时会自动提交到本地。')}
+    ${s.root?`<section class="card stack"><div class="toolbar"><h2>${esc(s.branch)}</h2><span class="badge">${s.writable?'可写':'只读'}</span></div>
+      <div>${esc(s.root)}<div class="muted">origin · ${esc(s.remote || '未配置')}　HEAD · ${esc(s.head?.slice(0,10) || '无')}</div></div>
+      <div class="grid"><form class="stack"><label>本地分支<select name="branch">${s.branches.map(b=>option(b,b,b===s.branch)).join('')}</select></label><button value="switch" ${locked}>切换分支</button></form>
+      <form class="stack"><label>个人分支 · ${esc(prefix)}<input name="topic" required placeholder="输入主题，如 planning"></label><button value="create" class="primary" ${locked}>创建并切换</button></form></div>
+      <form class="row"><button value="sync" ${s.writable?'':'disabled'}>同步并合并</button><button value="push" ${s.writable&&s.remote?'':'disabled'}>推送到 origin</button>${s.writable&&!s.items.length?'<button type="button" id="first" class="primary">前往创建项目</button>':''}</form>
+    </section>`:''}
+    <details class="card" ${s.root?'':'open'}><summary>${s.root?'连接其他仓库 / 更新身份':'仓库与身份'}</summary>
+      <form class="stack"><div class="grid"><label>本地仓库目录<input required name="root" value="${esc(s.root)}" placeholder="本地绝对路径"></label><label>用户标识<input name="user" required value="${esc(s.user)}" placeholder="如 chen"></label></div>
+      <label>远程地址（克隆必填，初始化可选）<input name="url" placeholder="https://… 或 SSH 地址"></label>
+      <div class="row"><button class="primary" value="open">打开已有仓库</button><button value="init">初始化空目录</button><button value="clone">克隆 master</button></div></form>
+    </details>
+    ${s.root?`<div class="grid"><section class="card"><h2>最近提交</h2>${pre(s.log.join('\n')||'暂无提交')}</section><section class="card"><h2>变更概览</h2>${pre(s.diff||'暂无差异')}</section></div>`:''}</div>`
+  if ($('first')) $('first').onclick=()=>go('projects')
+  const labels = {open:'打开仓库并设置身份',init:'初始化仓库并创建首次提交',clone:'克隆仓库',switch:'切换分支',create:'创建并切换到个人分支',sync:'同步并合并到当前分支',push:'推送当前分支到 origin'}
+  for (const form of el.querySelectorAll('form')) submit(form,async (data,action)=>{
+    if (action==='create') data = {branch:prefix+data.topic.trim()}
+    if (action==='clone' && !data.url.trim()) throw Error('请填写远程地址')
+    if (action==='open') delete data.url
+    if (!data.root) data.head=s.head
+    if (!confirm(`确认${labels[action]}？\n${data.root || s.root}\n${data.user || data.branch || s.branch}\n${data.url || ''}`)) return
+    try { await api(action,data) } finally { if(!data.root) await reload() }
+    if (data.root) await refresh()
+    toast('Git 操作完成')
+  })
+}
+function settings(el,save) {
+  el.innerHTML = `<div class="stack">${intro('本机偏好','搜索目录仅保存在本机，用于匹配项目的代码仓和配置仓。')}
+    <form class="card stack" id="roots"><label>仓库搜索目录<textarea name="roots" rows="6" placeholder="每行一个本地绝对目录">${esc(s.roots.join('\n'))}</textarea></label><div class="row"><button class="primary">保存目录</button><span class="muted">清空后保存可停止匹配</span></div></form>
+    <form class="card stack" id="prompt"><h2>个人提示词</h2><div class="muted">仅新增，不列出历史内容。${s.writable?'保存将提交到个人分支。':'请先切换到可写个人分支。'}</div>
+    <fieldset class="stack" ${s.writable?'':'disabled'}><label>名称<input required name="name"></label><label>内容<textarea required name="text" rows="5"></textarea></label><div><button>保存提示词</button></div></fieldset></form></div>`
+  submit($('roots'),async ({roots})=>{
+    await api('roots',{roots:roots.split(/\r?\n/).map(x=>x.trim()).filter(Boolean)})
+    await refresh(); toast('搜索目录已保存')
+  })
+  submit($('prompt'),async data=>{await save({op:'prompt',...data}); toast('已保存个人提示词')})
+}
+function skills(el) {
+  const targets = s.items.filter(i=>['project','ar'].includes(i.type))
+  const flows = s.workflows
+  const root = s.appRoot.replaceAll('\\','/').replace(/\/+$/,'')
+  el.innerHTML = `<div class="stack">${intro('Skill 指令助手','选择工作流和目标编号，预览上下文后复制到 Agent。此处不会执行指令。')}
+    <div class="split"><div class="card stack" id="flows">${flows.map((w,i)=>`<button data-index="${i}"><small>${esc(w.stage)} · ${esc(w.id)}</small>${esc(w.title)}</button>`).join('')}</div>
+    <div class="stack"><section class="card stack"><label>项目或 AR 编号<input list="targets" id="target" autocomplete="off" placeholder="选择或输入编号" value="${esc(targets.find(t=>t.code===code)?.code || targets[0]?.code)}"></label>
+    <datalist id="targets">${targets.map(t=>option(t.code,t.title)).join('')}</datalist>
+    <div id="description"></div><textarea id="command" aria-label="指令预览" rows="10" readonly></textarea>
+    <div class="row"><button id="copy" class="primary">复制指令</button><button id="select">全选</button><button id="preview">预览上下文</button></div></section>
+    <div id="context" class="stack" aria-live="polite"></div></div></div></div>`
+  const input = $('target'), command = $('command'), panel = $('context')
+  let context, revision = 0
+  function update() {
+    const w = flows.find(f=>f.id===workflow) || flows[0]
+    const id = input.value.trim()
+    $('copy').disabled = !id || !w
+    $('preview').disabled = !targets.some(t=>t.code===id)
+    if (!w) { command.value='暂无可用工作流'; return }
+    for (const b of $('flows').children) b.setAttribute('aria-pressed',flows[b.dataset.index]===w)
+    const inputs = [].concat(w.inputs || []).join('、')
+    $('description').innerHTML=`<h2>${esc(w.title)}</h2><div class="muted">输入：${esc(inputs)}<br>产出：${esc(w.output)}</div>`
+    const key = id || '<编号>'
+    const list = context ? [
+      ...['indexes','rules','templates','documents'].flatMap(k=>context[k].map(f=>f.path)),
+      ...context.requirements.map(a=>`${a.code} ${a.title} · 未覆盖 AC：${a.uncovered.join('、')||'无'}`),
+      ...context.projects.flatMap(p=>p.repositories.map(r=>`${p.code}/${r.id} · ${r.root||r.state} · ${r.base} → ${r.branch}`))
+    ] : []
+    command.value = [`/sf ${w.id} ${key}`,`读取 Skill：${root}/.agents/skills/sf/SKILL.md`,`CLI：node "${root}/cli.mjs" list`,
+      `规格仓：${s.root} · 分支：${s.branch}`,`输入：${inputs}；产出：${w.output}`,
+      `已有项目或 AR 请运行 node "${root}/cli.mjs" context ${key}`,
+      '上下文清单：项目索引、业务规则、模板、AR 文档、验收覆盖与关联仓库。',...list.map(x=>`- ${x}`),
+      '先核对仓库与分支，未经授权不推送、不部署。'].join('\n')
+  }
+  $('flows').onclick = e=>{
+    const b = e.target.closest('button')
+    if (b) { workflow=flows[b.dataset.index].id; update() }
+  }
+  input.oninput = ()=>{ revision++; context=null; panel.replaceChildren(); update() }
+  $('copy').onclick = ()=>copy(command.value)
+  $('select').onclick = ()=>{command.focus();command.select()}
+  $('preview').onclick = async ()=>{
+    const request = ++revision
+    code = input.value.trim()
+    panel.textContent='正在读取上下文…'
+    try {
+      const result = await api('context',{code})
+      if (request!==revision || !el.isConnected) return
+      context = result
+      update()
+      panel.innerHTML = `<details class="card" open><summary>上下文 · ${esc(code)}</summary>${pre(JSON.stringify(context,null,2))}</details>`
+      for (const project of context.projects) for (const repo of project.repositories) {
+        const form = document.createElement('form')
+        form.className='card stack'
+        form.innerHTML=`<h2>${esc(project.code)} / ${esc(repo.id)}</h2><div class="muted">${esc(repo.root || (repo.state==='ambiguous'?'匹配到多个仓库，请缩小搜索范围':'未匹配仓库，请检查本机设置'))}</div>
+          <div class="grid"><label>基线<input required name="base" value="${esc(repo.base)}"></label><label>目标分支<input required name="branch" value="${esc(repo.branch)}"></label></div>
+          <button ${repo.root?'':'disabled'}>比较本地分支</button><div></div>`
+        panel.append(form)
+        submit(form,async data=>{
+          if(!confirm(`确认比较 ${repo.id} 的 ${data.base} 与 ${data.branch}？`)) return
+          form.lastElementChild.replaceChildren()
+          const diff = await api('compare',{project:project.code,repo:repo.id,...data})
+          form.lastElementChild.innerHTML=pre(JSON.stringify(diff,null,2))
+        })
+      }
+    } catch(e) { if(request===revision) panel.textContent=e.message }
+  }
+  update()
+}
+reload()

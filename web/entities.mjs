@@ -1,0 +1,193 @@
+const labels = { project: '项目', ir: '初始需求', sr: '系统需求', ar: '分配需求' }
+const next = { ir: 'sr', sr: 'ar' }
+const parentType = { sr: 'ir', ar: 'sr' }
+const list = value => value || []
+
+export function render(el, ctx) {
+  const { s, page } = ctx
+  const h = value => ctx.esc(String(value ?? ''))
+  const items = s.items || []
+  const projects = items.filter(i => i.type === 'project')
+  const needs = items.filter(i => ['ir', 'sr', 'ar'].includes(i.type))
+  const cases = items.filter(i => i.type === 'case')
+  const byCode = new Map(items.map(i => [i.code, i]))
+  const children = item => needs.filter(i => i.parent === item.code && i.type === next[item.type])
+  const ars = needs.filter(i => i.type === 'ar')
+  const descendants = new Map(needs.map(i => [i.code, []]))
+  for (const ar of ars) {
+    const sr = byCode.get(ar.parent)
+    descendants.get(ar.parent)?.push(ar)
+    descendants.get(sr?.parent)?.push(ar)
+  }
+  const projectIds = i => i.type === 'ar' ? list(i.projectIds) :
+    [...new Set(descendants.get(i.code).flatMap(ar => list(ar.projectIds)))]
+  const linked = project => needs.filter(i => projectIds(i).includes(project.code))
+  const isProject = page === 'projects'
+  const rows = isProject ? projects : needs
+  const selected = rows.find(i => i.code === ctx.code) || rows[0]
+  const lock = s.writable ? '' : 'disabled title="当前分支只读"'
+  const action = (key, text, code = '', primary = false, write = false) =>
+    `<button type="button" data-action="${key}" data-code="${h(code)}" class="${primary ? 'en-main' : ''}" ${write ? lock : ''}>${h(text)}</button>`
+  const add = (type, parent = '', primary = true) => action(`new-${type}`, `＋ 新建${type === 'project' ? '项目' : type.toUpperCase()}`, parent, primary, true)
+  const tag = value => `<span class="en-tag">${h(value)}</span>`
+  const empty = text => `<div class="en-empty">${h(text)}</div>`
+  const title = i => `<b>${h(i.code)}</b> ${h(i.title)}`
+  const line = i => `<button type="button" class="en-line" data-action="open" data-code="${h(i.code)}"><span>${title(i)}</span>${tag(i.status || i.type.toUpperCase())}</button>`
+  const links = values => values.map(line).join('') || empty('暂无记录')
+  const panel = (name, content, tools = '') => `<section class="en-card"><div class="en-bar"><h3>${h(name)}</h3>${tools}</div>${content}</section>`
+  const coverage = ar => {
+    const tests = cases.filter(c => c.parent === ar.code)
+    const entries = list(ar.ac).map(ac => ({ ...ac, tests: tests.filter(c => list(c.acIds).includes(ac.code)) }))
+    return { entries, count: entries.filter(a => a.tests.length).length, tests }
+  }
+  const stats = ars.map(coverage)
+  const total = stats.reduce((n, v) => n + v.entries.length, 0)
+  const covered = stats.reduce((n, v) => n + v.count, 0)
+  const archive = action('prompt', '归档原始提示', '', false, true)
+  const root = document.createElement('div')
+  root.className = 'entities'
+  el.replaceChildren(root)
+
+  function home() {
+    const metrics = [['项目', projects.length, 'projects'], ['需求总数', needs.length, 'needs'], ['AR 需求', ars.length, 'needs', ars[0]?.code], ['AC 用例覆盖', total ? `${covered} / ${total}` : '—', 'cases']]
+    const gaps = ars.filter((_, n) => !stats[n].entries.length || stats[n].count < stats[n].entries.length)
+    return `<div class="en-metrics">${metrics.map(([name, value, key, code]) => `<button data-action="${key}" data-code="${h(code)}"><small>${name}</small><strong>${value}</strong></button>`).join('')}</div>
+      <div class="en-cols">${panel('项目概览', projects.map(p => `<button class="en-line" data-action="open" data-code="${h(p.code)}"><span>${title(p)}</span>${tag(`${linked(p).length} 条需求`)}</button>`).join('') || empty('新建项目，开始管理需求'), action('projects', '全部项目 →'))}
+      ${panel('待补齐验收标准或用例', gaps.length ? links(gaps) : empty('暂无待补齐的 AR'), action('needs', '需求树 →'))}</div>
+      ${panel('未关联项目的需求', links(needs.filter(i => !projectIds(i).length)), add('ir'))}`
+  }
+
+  function tree(query = '') {
+    const matches = i => [i.code, i.title, i.externalId, i.status].join(' ').toLowerCase().includes(query.trim().toLowerCase())
+    const node = (i, depth) => {
+      const sub = isProject ? '' : children(i).map(c => node(c, depth + 1)).join('')
+      if (!matches(i) && !sub) return ''
+      const button = `<button class="en-node" data-action="open" data-code="${h(i.code)}" aria-current="${i === selected}"><span>${isProject ? '' : tag(i.type.toUpperCase())} ${h(i.code)}</span>${h(i.title)}</button>`
+      return sub ? `<details open><summary>${button}</summary><div>${sub}</div></details>` : `<div class="en-leaf">${button}</div>`
+    }
+    return rows.filter(i => isProject || !parentType[i.type] || byCode.get(i.parent)?.type !== parentType[i.type]).map(i => node(i, 0)).join('') || empty(query ? '没有匹配项' : '暂无数据')
+  }
+
+  function detail(i) {
+    if (!i) return panel(isProject ? '项目列表' : '需求树', empty(isProject ? '创建第一个项目' : '从 IR 开始，逐级拆分为 SR 和 AR'))
+    const ar = i.type === 'ar'
+    const tools = action('edit', '编辑', i.code, false, true) + (next[i.type] ? add(next[i.type], i.code) : '')
+    const parent = byCode.get(i.parent)
+    const info = `<div class="en-bar"><div>${tag(i.type.toUpperCase())} ${tag(i.status || '未设置状态')}</div><div class="en-tools">${tools}</div></div>
+      <h2>${title(i)}</h2><div class="en-meta">外部编号：${h(i.externalId || '—')} ${parent ? action('open', `上级 · ${parent.code}`, parent.code) : ''}</div>`
+    const jumps = (isProject || ar ? action('docs', '查看文档', i.code) : '') + (ar ? action('skills', '生成上下文', i.code, true) + action('cases', '测试用例', i.code) : '')
+    let body = `<section class="en-card">${info}${jumps ? `<div class="en-tools">${jumps}</div>` : ''}</section>`
+    if (isProject) {
+      const modes = { light: '轻量', standard: '标准', strict: '严格' }
+      body += panel(`仓库 · ${modes[i.mode] || '标准'}模式`, list(i.repositories).map(r => `<div class="en-line"><span>${tag(r.kind === 'config' ? '配置' : '代码')} ${h(r.id)} · ${h(r.url)}</span><small>${h(r.defaultBranch)}</small></div>`).join('') || empty('尚未配置仓库'))
+      return body + panel('关联需求', links(linked(i)), action('needs', '需求树 →'))
+    }
+    const countAR = descendants.get(i.code).length
+    const batch = !ar && countAR ? action('batch', '批量关联', i.code, false, true) : ''
+    body += panel(ar ? '关联项目' : `关联项目 · 汇总自 ${countAR} 个下级 AR`, projectIds(i).map(code => byCode.has(code) ? line(byCode.get(code)) : tag(code)).join('') || empty('尚未关联项目'), batch)
+    if (!ar) return body + panel(`下级需求 · ${next[i.type].toUpperCase()}`, links(children(i)))
+    const { entries, count, tests } = coverage(i)
+    return body + panel(`验收标准 · 已覆盖 ${count} / ${entries.length}`, `<small>按关联用例统计，共 ${tests.length} 个用例</small>` + (entries.map(a => `<div class="en-line"><span>${title(a)}</span>${a.tests.length ? tag(a.tests.map(t => t.code).join('、')) : '<span class="en-warn">未覆盖</span>'}</div>`).join('') || empty('编辑 AR 添加验收标准')))
+  }
+
+  const heading = { home: '工作台', projects: '项目管理', needs: '需求管理' }[page]
+  root.innerHTML = `<header class="en-bar"><div><h2>${heading}</h2><small>${h(s.branch || '未打开仓库')} · ${s.writable ? '可编辑' : '只读'}</small></div><div class="en-tools">${archive}${add(page === 'needs' ? 'ir' : 'project')}</div></header>` +
+    (!s.root ? panel('连接项目仓库', empty('打开、初始化或克隆 Git 仓库后开始工作'), action('git', '仓库管理', '', true)) : page === 'home' ? home() :
+      `<div class="en-layout"><aside class="en-card"><input type="search" aria-label="搜索" placeholder="搜索编号、标题、外部编号"><nav>${tree()}</nav></aside><div class="en-stack">${detail(selected)}</div></div>`)
+  root.querySelector('input[type=search]')?.addEventListener('input', e => { root.querySelector('nav').innerHTML = tree(e.target.value) })
+
+  const field = (label, name, value = '', attrs = '') => `<label>${label}<input name="${name}" value="${h(value)}" ${attrs}></label>`
+  const select = (label, name, options, value, required = false) => `<label>${label}<select name="${name}" ${required ? 'required' : ''}>${options.map(([id, text]) => `<option value="${h(id)}" ${id === value ? 'selected' : ''}>${h(text)}</option>`).join('')}</select></label>`
+  const checks = ids => `<div class="en-checks">${projects.map(p => `<label><input type="checkbox" name="projectIds" value="${h(p.code)}" ${ids.includes(p.code) ? 'checked' : ''}>${title(p)}</label>`).join('') || '<small>暂无项目</small>'}</div>`
+  function modal(name, fields, payload) {
+    if (!s.writable) return
+    const dialog = document.createElement('dialog')
+    dialog.innerHTML = `<form class="en-stack"><h2>${h(name)}</h2>${fields}<div role="alert" class="en-warn"></div><div class="en-tools"><button type="button" data-action="cancel">取消</button><button type="submit" class="en-main">保存</button></div></form>`
+    root.append(dialog)
+    dialog.onclose = () => dialog.remove()
+    const form = dialog.querySelector('form')
+    form.onsubmit = async event => {
+      event.preventDefault()
+      const submit = form.querySelector('[type=submit]')
+      if (submit.disabled) return
+      submit.disabled = true
+      try {
+        const data = new FormData(form)
+        const get = key => String(data.get(key) ?? '').trim()
+        const change = payload(get, data, form)
+        await ctx.save(change)
+        dialog.close()
+        if (change.item) ctx.go(change.item.type === 'project' ? 'projects' : 'needs', change.item.code)
+        ctx.toast('已保存')
+      } catch (error) {
+        form.querySelector('[role=alert]').textContent = error.message || String(error)
+        submit.disabled = false
+      }
+    }
+    dialog.showModal()
+  }
+  function repeatRow(kind, value = {}) {
+    const fields = kind === 'ac' ? field('AC 编号', 'acCode', value.code, 'required') + field('验收内容', 'acTitle', value.title, 'required') :
+      field('仓库标识', 'repoId', value.id, 'required') + field('仓库地址', 'url', value.url, 'required') + field('默认分支', 'branch', value.defaultBranch ?? 'main', 'required') + select('类型', 'kind', [['code', '代码'], ['config', '配置']], value.kind)
+    return `<div class="en-repeat" data-kind="${kind}">${fields}${action('remove', '移除')}</div>`
+  }
+  function editor(type, item, from) {
+    const p = type === 'project'
+    const current = item || {}
+    let fields = `<div class="en-cols">${field('编号', 'code', current.code, item ? 'readonly' : 'required')}${field('标题', 'title', current.title, 'required')}${field('外部编号', 'externalId', current.externalId)}${field('状态', 'status', current.status ?? 'draft')}</div>`
+    if (p) fields += select('管理模式', 'mode', [['light', '轻量'], ['standard', '标准'], ['strict', '严格']], current.mode || 'standard')
+    else {
+      if (parentType[type]) fields += item ? field('上级需求（已锁定）', 'parent', current.parent, 'readonly') :
+        select('上级需求（保存后不可更改）', 'parent', needs.filter(n => n.type === parentType[type]).map(n => [n.code, `${n.code} ${n.title}`]), from?.code, true)
+      if (type === 'ar') fields += `<div>关联项目${checks(list(current.projectIds))}</div>`
+    }
+    const kind = p ? 'repositories' : 'ac'
+    if (p || type === 'ar') fields += `<div><div class="en-bar">${p ? '项目仓库' : '验收标准'}${action('append', '＋ 添加', kind)}</div><div class="en-rows">${list(current[kind]).map(v => repeatRow(kind, v)).join('')}</div></div>`
+    modal(`${item ? '编辑' : '新建'}${labels[type]}${p ? '' : ` · ${type.toUpperCase()}`}`, fields, (get, data, form) => {
+      const value = { ...current, type, code: get('code'), title: get('title'), externalId: get('externalId'), status: get('status') }
+      if (!value.code || !value.title) throw Error('编号和标题不能为空')
+      if (!item && byCode.has(value.code)) throw Error('编号已存在')
+      if (p) value.mode = get('mode')
+      if (!item && parentType[type]) value.parent = get('parent')
+      if (type === 'ar') value.projectIds = data.getAll('projectIds')
+      else delete value.projectIds
+      if (p || type === 'ar') {
+        const seen = new Set()
+        value[kind] = Array.from(form.querySelectorAll('.en-repeat'), row => {
+          const read = name => row.querySelector(`[name=${name}]`).value.trim()
+          const id = read(p ? 'repoId' : 'acCode')
+          if (!id || seen.has(id)) throw Error('仓库标识或 AC 编号为空或重复')
+          seen.add(id)
+          return p ? { id, url: read('url'), defaultBranch: read('branch'), kind: read('kind') } : { code: id, title: read('acTitle') }
+        })
+      }
+      return { op: 'upsert', item: value }
+    })
+  }
+  root.onclick = event => {
+    const btn = event.target.closest('button[data-action]')
+    if (!btn || btn.disabled) return
+    const { action: key, code } = btn.dataset
+    const i = byCode.get(code)
+    if (key === 'cancel') return btn.closest('dialog').close()
+    if (key === 'remove') return btn.closest('.en-repeat').remove()
+    if (key === 'append') return btn.closest('form').querySelector('.en-rows').insertAdjacentHTML('beforeend', repeatRow(code))
+    if (key === 'open') return ctx.go(i.type === 'project' ? 'projects' : 'needs', code)
+    if (key === 'edit') return editor(i.type, i)
+    if (key.startsWith('new-')) return editor(key.slice(4), null, i)
+    if (key === 'docs') {
+      const path = i.type === 'project' ? `projects/${code}/spec/index.md` : i.path?.replace(/[^/]+$/, 'requirement.md')
+      return ctx.go('docs', code, path && Object.hasOwn(s.files || {}, path) ? path : undefined)
+    }
+    if (key === 'batch' && descendants.get(code)?.length) return modal('批量关联项目', `<small>仅影响 ${h(code)} 下的 ${descendants.get(code).length} 个 AR。覆盖会替换每个 AR 的全部项目关联。</small>` + select('操作', 'mode', [['add', '追加关联'], ['remove', '移除关联'], ['replace', '覆盖全部关联']], 'add') + checks([]), (get, data) => {
+      const projectIds = data.getAll('projectIds')
+      if (!projectIds.length) throw Error('请至少选择一个项目')
+      return { op: 'batch', code, mode: get('mode'), projectIds }
+    })
+    if (key === 'prompt') return modal('归档原始提示', field('归档名称', 'name', selected && page !== 'home' ? selected.code : '', 'required') + '<label>原始提示<textarea name="text" rows="10" required placeholder="粘贴原始内容，保留换行和空格"></textarea></label>', (get, data) => {
+      if (!get('name') || !get('text')) throw Error('请填写名称和原始提示')
+      return { op: 'prompt', name: get('name'), text: data.get('text') }
+    })
+    ctx.go(key, code || undefined)
+  }
+}

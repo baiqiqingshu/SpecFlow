@@ -1,0 +1,56 @@
+﻿.sf-docs { --ink:#173d3b; --green:#08685e; --line:#dce6e4; color:var(--ink); background:#f5f8f8; padding:14px; border-radius:14px; font:14px/1.55 system-ui,"Microsoft YaHei",sans-serif; min-width:0 }
+.sf-docs * { box-sizing:border-box }
+.sf-docs [hidden] { display:none!important }
+.sf-docs :is(header,footer,.sd-tools) { display:flex; align-items:center; gap:7px; flex-wrap:wrap; position:static; height:auto; background:none; color:inherit; padding:0; border:0 }
+.sf-docs > header { margin-bottom:14px }
+.sf-docs h2 { margin:0; font-size:19px; letter-spacing:.02em }
+.sf-docs small { color:#647b7a; font-size:12px }
+.sf-docs .sd-fill { flex:1 }
+.sf-docs :is(button,input,select,textarea) { background:white; border:1px solid #d2dfdd; color:var(--ink); font:inherit; border-radius:7px; padding:6px 9px; min-height:30px; max-width:100% }
+.sf-docs button { font-size:13px; line-height:1.4; cursor:pointer; padding:5px 10px }
+.sf-docs button:hover:not(:disabled),.sf-docs .sd-active { background:#e0f1ec; color:#07584d; border-color:#badbd4 }
+.sf-docs button.sd-main { background:var(--green); color:white; border-color:var(--green) }
+.sf-docs button.sd-main:hover:not(:disabled) { background:#064d46; color:white }
+.sf-docs button:disabled { opacity:.5; cursor:not-allowed }
+.sf-docs :focus-visible { outline:2px solid #53a99c; outline-offset:1px }
+.sf-docs .sd-layout { display:grid; grid-template-columns:clamp(205px,22%,275px) minmax(0,1fr); gap:12px; align-items:start }
+.sf-docs :is(aside,.sd-panel) { background:white; border:1px solid var(--line); border-radius:11px; box-shadow:0 2px 5px #123e3706; min-width:0; overflow:hidden }
+.sf-docs aside { position:static; width:auto; padding:10px; max-height:74vh; overflow:auto; color:inherit }
+.sf-docs aside details { padding-left:11px; margin-left:3px; border-left:1px solid var(--line) }
+.sf-docs summary { cursor:pointer; font-weight:600; padding:6px; overflow-wrap:anywhere }
+.sf-docs summary::marker { color:#618c85 }
+.sf-docs :is(.sd-leaf,.sd-link) { text-align:left; border-color:transparent; overflow-wrap:anywhere; color:var(--green) }
+.sf-docs .sd-leaf { display:block; width:100%; margin:2px 0 }
+.sf-docs .sd-active { font-weight:650 }
+.sf-docs .sd-panel > :is(header,summary) { padding:11px 15px; border-bottom:1px solid var(--line) }
+.sf-docs details.sd-panel { margin-top:9px }
+.sf-docs summary small { margin-left:12px; font-weight:400 }
+.sf-docs .sd-path { flex:1; font:13px/1.5 Consolas,monospace; overflow-wrap:anywhere; color:#58716d }
+.sf-docs .sd-md { padding:20px 26px; min-height:44vh; overflow:auto; line-height:1.8; overflow-wrap:anywhere }
+.sf-docs .sd-md :is(h1,h2,h3,h4) { margin:1em 0 .5em; line-height:1.4 }
+.sf-docs .sd-md > :first-child { margin-top:0 }
+.sf-docs .sd-md a { color:var(--green) }
+.sf-docs :is(code,pre,blockquote) { background:#f1f6f5; padding:3px 5px; border-radius:5px }
+.sf-docs :is(pre,blockquote) { margin:6px 0; padding:12px; white-space:pre-wrap; overflow-wrap:anywhere }
+.sf-docs blockquote { border-left:3px solid var(--green) }
+.sf-docs .sd-empty { text-align:center; color:#708582; padding:34px 10px }
+.sf-docs .sd-scroll { overflow:auto }
+.sf-docs table { border-collapse:collapse; width:100%; font-size:13px }
+.sf-docs :is(th,td) { text-align:left; padding:8px 12px; border-bottom:1px solid #edf2f1; overflow-wrap:anywhere; max-width:320px }
+.sf-docs th { background:#f7fafa; color:#546d69; white-space:nowrap }
+.sf-docs .sd-run { background:#f5f9f8; color:#46635e }
+.sf-docs .sd-proof { white-space:pre-wrap }
+.sf-docs .sd-tag { display:inline-block; background:#e3f4ed; color:#096455; padding:3px 8px; border-radius:6px; font-size:12px }
+.sf-docs :is(.sd-gap,[data-result=blocked]) { background:#fff4df; color:#90590d }
+.sf-docs [data-result=failed] { background:#fce9e8; color:#a53834 }
+.sf-docs dialog { width:min(720px,94vw); max-height:90vh; padding:20px; border:0; border-radius:14px; color:inherit; background:white; box-shadow:0 18px 80px #092c2840; overflow:auto }
+.sf-docs dialog::backdrop { background:#14333152 }
+.sf-docs form { display:grid; gap:12px; grid-template-columns:minmax(0,1fr) }
+.sf-docs form header { justify-content:space-between; overflow-wrap:anywhere }
+.sf-docs footer { justify-content:flex-end }
+.sf-docs label { display:grid; gap:5px; font-size:13px; color:#466561 }
+.sf-docs textarea { resize:vertical; width:100%; font:14px/1.55 Consolas,monospace }
+.sf-docs fieldset { border:1px solid var(--line); border-radius:8px; min-width:0 }
+.sf-docs .sd-check { display:flex; align-items:center; overflow-wrap:anywhere }
+.sf-docs .sd-check input { width:auto; min-height:0; accent-color:var(--green) }
+@media(max-width:850px) { .sf-docs .sd-layout { grid-template-columns:minmax(0,1fr) } .sf-docs aside { max-height:220px } .sf-docs .sd-md { padding:14px } }
