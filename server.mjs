@@ -26,7 +26,17 @@ if(!/^[1-9][0-9]{3,4}$/.test(value)||port<1024||port>65535){
   console.error('SPECFLOW_PORT 无效：请使用 1024 至 65535 的十进制整数，不含空格、符号或前导零。')
   process.exit(1)
 }
-const host='127.0.0.1',authority=`${host}:${port}`,origin=`http://${authority}`
+const host=process.env.SPECFLOW_HOST??'127.0.0.1'
+const lan=host==='0.0.0.0',token=process.env.SPECFLOW_TOKEN
+if(!lan && host!=='127.0.0.1'){
+  console.error('SPECFLOW_HOST 仅支持 127.0.0.1 或 0.0.0.0')
+  process.exit(1)
+}
+if(lan && !token?.trim()){
+  console.error('局域网模式必须设置 SPECFLOW_TOKEN')
+  process.exit(1)
+}
+const authority=`${host}:${port}`,origin=`http://${authority}`
 const types={html:'text/html',css:'text/css',mjs:'text/javascript'}
 const server=createServer(async(req,res)=>{
   const send=(status,obj)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(obj))}
@@ -34,20 +44,32 @@ const server=createServer(async(req,res)=>{
   res.setHeader('X-Content-Type-Options','nosniff')
   res.setHeader('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'")
   try {
-    if(req.headers.host!==authority)return send(403,{error:'仅支持本机地址'})
-    if(req.method==='POST' && req.url==='/api'){
-      if(req.headers.origin!==origin||req.headers['x-specflow']!=='1')return send(403,{error:'请从本机工作台操作'})
+    if(!lan && req.headers.host!==authority)return send(403,{error:'仅支持本机地址'})
+    const url=new URL(req.url,origin)
+    const api=url.pathname==='/api'
+    if(lan){
+      res.setHeader('Referrer-Policy','no-referrer')
+      const authorized=req.headers['x-specflow-token']===token
+      if(!api && req.method==='GET'){
+        const cookie=`specflow_token=${encodeURIComponent(token)}`
+        if(authorized || url.searchParams.get('token')===token) res.setHeader('Set-Cookie',`${cookie}; Path=/; HttpOnly; SameSite=Strict`)
+        else if(!req.headers.cookie?.split(/;\s*/).includes(cookie)) return send(403,{error:'访问令牌无效'})
+      }else if(!authorized) return send(403,{error:'访问令牌无效'})
+    }
+    if(req.method==='POST' && api){
+      const validOrigin=lan ? /^https?:\/\/[^/?#\s]+$/i.test(req.headers.origin) : req.headers.origin===origin
+      if(!validOrigin||req.headers['x-specflow']!=='1')return send(403,{error:'请从工作台操作'})
       const chunks=[];let size=0
       for await(const c of req){if((size+=c.length)>16*1024*1024)return send(413,{error:'请求超过16MiB'});chunks.push(c)}
       const {action,data}=JSON.parse(Buffer.concat(chunks).toString())
       return send(200,{result:dispatch(action,data)??null})
     }
-    if(req.method==='GET' && req.url==='/sf-install.tgz') {
+    if(req.method==='GET' && url.pathname==='/sf-install.tgz') {
       const body=installer()
       res.writeHead(200,{'Content-Type':'application/gzip','Content-Length':body.length})
       return res.end(body)
     }
-    const path=req.url==='/'?'/index.html':req.url
+    const path=url.pathname==='/'?'/index.html':url.pathname
     if(req.method!=='GET'||!/^\/[a-zA-Z0-9_-]+\.(html|css|mjs)$/.test(path))return send(404,{error:'不存在'})
     const body=readFileSync('web'+path)
     res.writeHead(200,{'Content-Type':types[path.split('.').pop()]+'; charset=utf-8'});res.end(body)
@@ -64,7 +86,8 @@ server.listen(port,host,()=>{
     return server.close()
   }
   console.log(`SpecFlow  ${origin}  | Ctrl+C 停止`)
-  if(process.argv[2]==='--open-browser'){
+  if(lan) console.warn('仅限可信内网：使用 http://服务器地址:'+port+'/?token=访问令牌 。共享单一工作树，串行写入，用户标识由服务器统一配置。')
+  if(!lan && process.argv[2]==='--open-browser'){
     execFile('cmd.exe',['/d','/c','start',`${origin}/`],{windowsHide:true},err=>{
       if(err) console.error(`无法自动打开浏览器，请手动访问 ${origin}/`)
     })

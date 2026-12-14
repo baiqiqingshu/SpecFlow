@@ -5,10 +5,17 @@ set "NODE=node.exe"
 set "GIT=git.exe"
 if not exist "runtime\" if exist "scripts\package-win.ps1" goto preflight
 set "NODE=%CD%\runtime\node.exe"
-set "GIT=%CD%\runtime\git\cmd\git.exe"
-set "PATH=%CD%\runtime;%CD%\runtime\git\cmd;%PATH%"
+set "PATH=%CD%\runtime;%PATH%"
 if not exist "%NODE%" goto incomplete
-if not exist "%GIT%" goto incomplete
+set "GITVER="
+for /f "delims=" %%V in ('git --version 2^>nul') do set "GITVER=%%V"
+if not defined GITVER (
+  set "GIT=%CD%\runtime\git\cmd\git.exe"
+  set "PATH=%CD%\runtime\git\cmd;%PATH%"
+  if not exist "%GIT%" goto incomplete
+) else (
+  set "GITSYS=1"
+)
 :preflight
 for %%F in (server.mjs cli.mjs demo.mjs workflows.json core\dispatch.mjs web\index.html .agents\skills\sf\SKILL.md) do if not exist "%%F" goto incomplete
 "%NODE%" -e "console.log('Node',process.version,process.arch);if(process.platform!=='win32'||process.arch!=='x64'||parseInt(process.versions.node)<22)throw Error('Windows x64 Node 22+ required')" || goto failed
@@ -17,6 +24,7 @@ for %%F in (server.mjs cli.mjs demo.mjs workflows.json core\dispatch.mjs web\ind
 "%NODE%" server.mjs --check-port || goto failed
 if /i "%~1"=="--check" (
   "%NODE%" cli.mjs list >nul || goto failed
+  if defined GITSYS (echo Git: system PATH ^(bundled MinGit unused^)) else if exist "runtime\git\cmd\git.exe" (echo Git: bundled MinGit fallback) else (echo Git: system PATH)
   echo SpecFlow preflight OK
   goto success
 )

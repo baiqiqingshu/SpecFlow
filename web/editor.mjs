@@ -11,13 +11,25 @@ const icons = {
   insertOrderedList:'M10 6h11M10 17h11M3 4l2-1v6m-2 5q4-3 4 0l-4 6h4',
   blockquote:'M10 6Q3 6 3 14v4h7v-7H4M21 6q-7 0-7 8v4h7v-7h-6',
   undo:'M3 11h11a6 6 0 0 1 0 12M3 11l6-6m-6 6 6 6',
-  redo:'M21 11H10a6 6 0 0 0 0 12M21 11l-6-6m6 6-6 6'
+  redo:'M21 11H10a6 6 0 0 0 0 12M21 11l-6-6m6 6-6 6',
+  trash:'M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6M14 11v6',
+  upload:'M12 16V4m0 0-5 5m5-5 5 5M4 20h16',
+  plus:'M12 5v14M5 12h14',
+  move:'M3 7h9M3 12h13M3 17h9m5-5 5 5-5 5M21 12H10',
+  download:'M12 4v12m0 0 5-5m-5 5-5-5M4 20h16',
+  image:'M3 5h18v14H3zM3 15l5-5 4 4 3-3 6 6M9 9a1 1 0 1 1-2 0 1 1 0 0 1 2 0'
 }
 export const icon = key => `<svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="${icons[key]}"/></svg>`
 
 function inline(text, esc) {
-  return esc(text).replace(/`([^`]+)`|\*\*([^*]+)\*\*|\*([^*]+)\*|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
-    (_, code, bold, italic, label, url) => code ? `<code>${code}</code>` : bold ? `<strong>${bold}</strong>` : italic ? `<em>${italic}</em>` : `<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`)
+  return esc(text).replace(/`([^`]+)`|\*\*([^*]+)\*\*|\*([^*]+)\*|\[([^\]]+)\]\((https?:\/\/[^\s)]+|assets\/[^\s)]+)\)/g,
+    (_, code, bold, italic, label, url) => {
+      if (code) return `<code>${code}</code>`
+      if (bold) return `<strong>${bold}</strong>`
+      if (italic) return `<em>${italic}</em>`
+      if (url.startsWith('assets/')) return `<a href="${url}" class="sd-chip" title="静态资产">${icon('file')}${label}</a>`
+      return `<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`
+    })
 }
 
 const cells = line => line.trim().replace(/^\||\|$/g,'').split('|').map(x => x.trim())
@@ -110,7 +122,8 @@ function serialize(area, original, newline) {
       } else if (Object.hasOwn(tags,tag)) {
         const value = walk(node)
         if (value) text += tags[tag]+value+tags[tag]
-      } else if (tag === 'A' && /^https?:\/\//.test(node.getAttribute('href'))) text += `[${walk(node)}](${node.getAttribute('href')})`
+      } else if (node.nodeName === 'svg') continue
+      else if (tag === 'A' && /^(https?:\/\/|assets\/)/.test(node.getAttribute('href'))) text += `[${walk(node)}](${node.getAttribute('href')})`
       else if (block) {
         if ((tag === 'OL' || tag === 'UL') && parent.closest('ol,ul')) throw Error('请撤销列表缩进，嵌套列表请使用源码编辑')
         let value = walk(node)
@@ -137,7 +150,147 @@ const formats = [
   ['insertOrderedList','有序列表'], ['blockquote','引用'], ['undo','撤销'], ['redo','重做']
 ]
 
-export function editor(host, initial, {esc,toast}, onChange) {
+function caretBox(source) {
+  const host = document.createElement('div')
+  const cs = getComputedStyle(source)
+  for (const p of ['font-family','font-size','line-height','padding','border','box-sizing','white-space','word-wrap','tab-size','letter-spacing']) host.style.setProperty(p,cs.getPropertyValue(p))
+  host.style.cssText += ';position:fixed;top:0;left:-9999px;visibility:hidden;white-space:pre-wrap;overflow-wrap:break-word'
+  host.style.width = source.clientWidth+'px'
+  host.textContent = source.value.slice(0,source.selectionStart)
+  const mark = document.createElement('span')
+  mark.textContent = ''
+  host.append(mark)
+  document.body.append(host)
+  const rect = source.getBoundingClientRect(), m = mark.getBoundingClientRect()
+  const box = {x:rect.left+m.left-host.getBoundingClientRect().left, y:rect.top+m.top-host.getBoundingClientRect().top-source.scrollTop, bottom:rect.bottom}
+  host.remove()
+  return box
+}
+
+function mention(host, esc, toast, getAssets) {
+  const menu = document.createElement('div')
+  menu.className = 'sd-at'
+  menu.setAttribute('role','listbox')
+  menu.hidden = true
+  host.append(menu)
+  let at, items = [], cache, index = 0
+  const close = () => { at = null; menu.hidden = true }
+  async function collect() {
+    if (!cache) cache = (await getAssets()).filter(x => x.name !== '.gitkeep')
+    return cache
+  }
+  function draw() {
+    if (!at) return
+    const q = at.filter.toLowerCase()
+    items = cache ? cache.filter(x => !q || x.rel.toLowerCase().includes(q) || x.name.toLowerCase().includes(q)) : []
+    index = Math.min(index,Math.max(items.length-1,0))
+    if (!items.length) {
+      menu.innerHTML = `<div class="sd-at-empty">${cache ? '无匹配资产' : '暂无资产，可先上传'}</div>`
+      return
+    }
+    menu.innerHTML = items.slice(0,50).map((x,i) => `<button type="button" role="option" aria-selected="${i===index}" data-i="${i}">${icon('file')}<span>${esc(x.rel)}</span><small>${esc(x.name)}</small></button>`).join('')
+  }
+  function place(box) {
+    menu.hidden = false
+    const pad = 8, w = Math.min(320,innerWidth-16)
+    menu.style.maxWidth = w+'px'
+    let left = Math.max(pad,Math.min(box.x ?? innerWidth/2-w/2,innerWidth-w-pad))
+    let top = (box.y ?? innerHeight/2) + 20
+    if (top+menu.offsetHeight > innerHeight-pad) top = Math.max(pad,(box.y ?? innerHeight/2)-menu.offsetHeight-6)
+    menu.style.left = left+'px'
+    menu.style.top = top+'px'
+  }
+  async function open(probe, box) {
+    let fresh = at == null
+    at = probe
+    try { await collect() } catch (err) { close(); toast(err.message); return }
+    if (!at) return
+    items = cache.slice()
+    if (fresh) index = 0
+    draw()
+    place(box)
+  }
+  menu.onmousedown = e => e.preventDefault()
+  menu.onclick = e => {
+    const btn = e.target.closest('[data-i]')
+    if (btn && at) { insert(items[Number(btn.dataset.i)]) }
+  }
+  function insert(item) {
+    const cur = at
+    close()
+    const href = 'assets/'+encodeURI(item.rel)
+    if (cur.mode === 'raw') {
+      const el = cur.target
+      el.focus()
+      const link = `[${item.name}](${href})`
+      el.setRangeText(link,cur.start,el.selectionEnd,'end')
+      el.dispatchEvent(new Event('input',{bubbles:true}))
+    } else {
+      const el = cur.target
+      el.focus()
+      const sel = window.getSelection()
+      const range = cur.range.cloneRange()
+      if (sel.rangeCount && sel.isCollapsed && sel.anchorNode === cur.node)
+        range.setEnd(cur.node,Math.max(sel.anchorOffset,cur.startOffset+1))
+      sel.removeAllRanges()
+      sel.addRange(range)
+      const html = `<a href="${esc(href)}" class="sd-chip">${icon('file')}${esc(item.name)}</a>&nbsp;`
+      if (!document.execCommand('insertHTML',false,html)) toast('插入失败，请改用源码模式')
+    }
+  }
+  function keydown(e) {
+    if (!at || e.isComposing) return false
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      if (items.length) index = (index+(e.key === 'ArrowDown'?1:-1)+items.length)%items.length
+      draw()
+      return true
+    }
+    if (e.key === 'Enter' || e.key === 'Tab') {
+      if (items.length) insert(items[index])
+      else close()
+      return true
+    }
+    if (e.key === 'Escape') { close(); return true }
+    return false
+  }
+  function probeArea() {
+    const sel = window.getSelection()
+    if (!sel.rangeCount || !sel.isCollapsed) return null
+    const node = sel.anchorNode
+    if (node?.nodeType !== Node.TEXT_NODE) return null
+    const before = node.data.slice(0,sel.anchorOffset)
+    const m = before.match(/(?:^|[\s(（])@([^\s@]{0,24})$/)
+    if (!m) return null
+    const range = sel.getRangeAt(0).cloneRange()
+    const startOffset = sel.anchorOffset-m[1].length-1
+    range.setStart(node,startOffset)
+    const rect = range.getBoundingClientRect()
+    return {mode:'rich', target:sel.anchorNode.parentElement?.closest('[contenteditable]') || document.activeElement, startOffset, filter:m[1], range, node,
+      box:{x:rect.left, y:rect.bottom}}
+  }
+  function probeSource(el) {
+    if (el.selectionStart !== el.selectionEnd) return null
+    const before = el.value.slice(0,el.selectionStart)
+    const m = before.match(/(?:^|[\s(（])@([^\s@]{0,24})$/)
+    if (!m) return null
+    return {mode:'raw', target:el, start:el.selectionStart-m[1].length, filter:m[1], box:caretBox(el)}
+  }
+  return {
+    input(e) {
+      if (e.isComposing || e.inputType?.startsWith('delete')) return
+      const rich = e.target.isContentEditable
+      const probe = rich ? probeArea() : probeSource(e.target)
+      if (probe) open(probe,probe.box)
+      else close()
+    },
+    keydown(e) {
+      if (keydown(e)) { e.preventDefault(); e.stopPropagation() }
+    },
+    close
+  }
+}
+
+export function editor(host, initial, {esc,toast}, onChange, options = {}) {
   host.innerHTML = `<div class="sd-format" role="group" aria-label="文本格式">${formats.map(([key,title,label]) =>
     `<button type="button" data-format="${key}" title="${title}" aria-label="${title}">${label || icon(key)}</button>`).join('')}
     <button type="button" class="sd-mode" aria-pressed="false">${icon('source')}Markdown 源码</button></div>
@@ -146,6 +299,7 @@ export function editor(host, initial, {esc,toast}, onChange) {
   const [bar,hint,area,source] = host.children
   const mode = bar.lastElementChild
   let model, baseline, range
+  const at = options.assets ? mention(host,esc,toast,options.assets) : null
   const read = () => {
     if (source.hidden) return model.read()
     const value = source.value
@@ -219,6 +373,16 @@ export function editor(host, initial, {esc,toast}, onChange) {
     const value = block && btn.getAttribute('aria-pressed') === 'true' ? 'div' : key
     if (!document.execCommand(block ? 'formatBlock' : key,false,block ? value : null)) toast('当前选区不支持该操作')
     remember()
+  }
+  if (at) {
+    const watch = e => { if (e.target === area || e.target === source) at.input(e) }
+    area.addEventListener('input',watch)
+    source.addEventListener('input',watch)
+    host.addEventListener('keydown',e => {
+      if (e.target === area || e.target === source) at.keydown(e)
+    },true)
+    area.addEventListener('blur',() => setTimeout(() => at.close(),150))
+    source.addEventListener('blur',() => setTimeout(() => at.close(),150))
   }
   display(initial,false)
   return {

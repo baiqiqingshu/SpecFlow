@@ -1,5 +1,5 @@
 .sf-docs {
-  display:grid; grid-template-columns:clamp(240px,23%,300px) minmax(0,1fr); align-items:start; gap:var(--gap);
+  display:grid; grid-template-columns:auto minmax(0,1fr); align-items:start; gap:var(--gap);
   color:var(--ink); min-width:0; font-size:13px; overflow-wrap:anywhere; --sd-tint:var(--soft);
 }
 .sf-docs :is(.sd-tree,.sd-panel) { min-width:0; border:1px solid var(--line); border-radius:12px; background:var(--surface); box-shadow:var(--shadow) }
@@ -15,7 +15,11 @@
   .sf-docs .sd-row:not(:hover,:focus-within) .sd-icon { opacity:0 }
 }
 .sf-docs .sd-item[aria-expanded=true] svg:nth-child(2) { color:var(--accent) }
-.sf-docs .sd-tree { display:flex; flex-direction:column }
+.sf-docs .sd-tree { display:flex; flex-direction:column; position:relative; width:clamp(240px,23%,300px) }
+.sf-docs .sd-grip { position:absolute; top:0; bottom:0; right:-3px; width:6px; z-index:5; cursor:col-resize; touch-action:none; background:transparent }
+.sf-docs .sd-grip:hover,.sf-docs .sd-grip[data-active] { background:#2563eb55 }
+.sf-docs .sd-sort { display:flex; align-items:center; gap:5px; font-size:12px; color:var(--muted); font-weight:400; flex-basis:100% }
+.sf-docs .sd-sort select { flex:1; min-width:0; font-size:12px; min-height:28px }
 @media (min-width:901px) {
   .sf-docs { height:100%; grid-template-rows:minmax(0,1fr); align-items:stretch }
   .sf-docs :is(.sd-panel,.sd-content) { display:flex; flex-direction:column; min-height:0; overflow:auto }
@@ -26,6 +30,10 @@
 .sf-docs .sd-tree-head { gap:8px; font-size:14px }
 .sf-docs .sd-tree-head small { margin-left:auto; font-variant-numeric:tabular-nums }
 .sf-docs select { width:100%; font-size:13px }
+.sf-docs .sd-grip { position:absolute; top:0; bottom:0; right:-3px; width:6px; z-index:5; cursor:col-resize; touch-action:none; background:transparent }
+.sf-docs .sd-grip:hover,.sf-docs .sd-grip[data-active] { background:#2563eb55 }
+.sf-docs .sd-sort { display:inline-flex; align-items:center; gap:4px; font-size:12px; color:var(--muted); font-weight:400; flex:1 1 100% }
+.sf-docs .sd-sort select { flex:1; min-height:26px; font-size:12px }
 .sf-docs .sd-entries { overflow:auto; padding:6px; scrollbar-width:thin }
 .sf-docs .sd-children { margin-left:7px; padding-left:4px; border-left:1px solid var(--line) }
 .sf-docs .sd-row { gap:2px; margin:1px 0; border-radius:7px; padding:1px 2px }
@@ -79,7 +87,8 @@
 .sf-docs [hidden] { display:none !important }
 @media (max-width:900px) {
   .sf-docs { grid-template-columns:minmax(0,1fr); gap:9px }
-  .sf-docs .sd-tree { position:static; max-height:min(34dvh,265px) }
+  .sf-docs .sd-tree { position:static; max-height:min(34dvh,265px); width:auto !important }
+  .sf-docs .sd-grip { display:none }
   .sf-docs .sd-tree-head { padding:7px 10px }
   .sf-docs select { width:auto; max-width:60%; margin-left:auto }
   .sf-docs :is(.sd-md,.sd-source) { padding:15px; min-height:52dvh; max-height:70dvh }
@@ -94,3 +103,77 @@
 @media (pointer:coarse) {
   .sf-docs :is(button,.sd-item,.sd-icon,.sd-format button,select) { min-height:44px; min-width:44px }
 }
+
+/* 资产芯片 */
+.sf-docs a.sd-chip {
+  display:inline-flex; align-items:center; gap:4px; vertical-align:-2px;
+  padding:1px 8px 1px 5px; margin:0 1px; border:1px solid var(--line); border-radius:99px;
+  background:var(--soft); color:var(--deep); text-decoration:none; font-size:.92em; line-height:1.5; cursor:pointer; white-space:nowrap
+}
+.sf-docs a.sd-chip svg { width:13px; height:13px; color:var(--accent) }
+.sf-docs a.sd-chip:hover { border-color:var(--accent); background:var(--sd-tint) }
+
+/* @ 快速引用补全菜单 */
+.sf-docs .sd-at {
+  position:fixed; z-index:60; display:flex; flex-direction:column; gap:2px; min-width:180px;
+  max-height:260px; overflow:auto; padding:4px; background:var(--surface); border:1px solid var(--line);
+  border-radius:8px; box-shadow:var(--shadow)
+}
+.sf-docs .sd-at button {
+  display:flex; align-items:center; gap:6px; justify-content:flex-start; min-height:28px;
+  padding:4px 8px; border-color:transparent; background:transparent; text-align:left; white-space:nowrap
+}
+.sf-docs .sd-at button svg { width:13px; height:13px; color:var(--accent); flex:none }
+.sf-docs .sd-at button span { overflow:hidden; text-overflow:ellipsis }
+.sf-docs .sd-at button small { margin-left:auto; color:var(--muted); flex:none }
+.sf-docs .sd-at button[aria-selected=true] { background:var(--soft); color:var(--deep) }
+.sf-docs .sd-at-empty { padding:8px 10px; color:var(--muted); font-size:12px }
+
+/* 资产查看弹框 */
+dialog.sd-a-dialog {
+  width:min(640px,92vw); max-height:84dvh; padding:0; border:1px solid var(--line); border-radius:12px;
+  background:var(--surface); color:var(--ink); box-shadow:var(--shadow); font-size:13px
+}
+dialog.sd-a-dialog::backdrop { background:#20376244 }
+dialog.sd-a-dialog header {
+  display:flex; align-items:center; gap:8px; padding:9px 14px; border-bottom:1px solid var(--line);
+  background:var(--fog,#f4f7f7); border-radius:12px 12px 0 0
+}
+dialog.sd-a-dialog header strong { display:flex; align-items:center; gap:6px; flex:1; min-width:0; overflow-wrap:anywhere; font-size:14px }
+dialog.sd-a-dialog header svg { flex:none; color:var(--accent); fill:none; stroke:currentColor; stroke-width:1.8 }
+dialog.sd-a-dialog header button { border-color:transparent; background:transparent }
+dialog.sd-a-dialog .sd-a-body { padding:14px; overflow:auto; max-height:calc(84dvh - 52px) }
+dialog.sd-a-dialog .sd-a-body pre {
+  margin:0; padding:10px 13px; background:var(--fog,#f4f7f7); border-radius:8px; border:1px solid var(--line);
+  font:12.5px/1.6 Consolas,monospace; white-space:pre-wrap; overflow-wrap:anywhere; overflow:auto; max-height:60dvh
+}
+dialog.sd-a-dialog .sd-a-preview { text-align:center }
+dialog.sd-a-dialog .sd-a-preview img { max-width:100%; max-height:60dvh; border-radius:8px; border:1px solid var(--line) }
+dialog.sd-a-dialog .sd-a-preview + small { display:block; margin-top:8px; text-align:center; color:var(--muted) }
+dialog.sd-a-dialog .sd-a-file { text-align:center; padding:18px 8px }
+dialog.sd-a-dialog .sd-a-file p { margin:0 0 6px }
+dialog.sd-a-dialog .sd-a-file button {
+  margin-top:8px; padding:6px 16px; border-radius:7px; background:var(--accent); border-color:var(--accent); color:#fff;
+  display:inline-flex; align-items:center; gap:6px; cursor:pointer
+}
+dialog.sd-a-dialog .sd-a-file button svg { fill:none; stroke:currentColor; stroke-width:1.8 }
+
+/* 文档树资产节点 */
+.sf-docs .sd-assets { margin-top:6px; padding-top:6px; border-top:1px dashed var(--line) }
+.sf-docs .sd-a-row {
+  display:flex; align-items:center; gap:2px; margin:1px 0; padding:1px 2px 1px calc(2px + var(--depth,0)*14px);
+  border-radius:7px
+}
+.sf-docs .sd-a-row:hover { background:var(--fog,#f4f7f7) }
+@media (hover:hover) {
+  .sf-docs .sd-a-row:not(:hover,:focus-within) .sd-a-tools { opacity:0 }
+}
+.sf-docs .sd-a-tools { display:inline-flex; flex:none; gap:1px }
+.sf-docs .sd-a-tools .sd-icon { padding:2px; min-width:22px; min-height:22px }
+.sf-docs .sd-a-tools .sd-icon svg { width:13px; height:13px }
+.sf-docs .sd-a-head { --depth:0; font-weight:600 }
+.sf-docs .sd-a-head .sd-item span { font-weight:600 }
+.sf-docs .sd-a-row [data-afold] svg:first-child { width:12px }
+.sf-docs .sd-a-row [data-afold][aria-expanded=true] svg:first-child { transform:rotate(90deg) }
+.sf-docs .sd-a-tree { margin-left:3px }
+.sf-docs .sd-a-hint { padding:8px 10px; color:var(--muted); font-size:12px; border:1px dashed var(--line); border-radius:7px; margin:4px 2px }

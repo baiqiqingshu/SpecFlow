@@ -1,4 +1,4 @@
-# SpecFlow 0.2 接口
+# SpecFlow 0.4 接口
 
 ## 工作区
 
@@ -12,9 +12,11 @@ Node.js 22+ 原生模块，仓内相对路径用 `/`。`core/dispatch.mjs` 同�
 
 `mutate` 的操作按 `op` 区分：
 
-- `upsert`：`{head,op,item,uploads?}`。实体含 `type,code,title,id,path`，新建不传 id，更新保留 id、编号、父级和类型。类型为 project、ir、sr、ar、case、run。项目支持 `repositories:[{id,url,defaultBranch,kind}]` 和 `mode`（light、standard、strict）。IR → SR → AR 按 `parent` 编号相连，仅 AR 以 `projectIds` 关联项目、以 `ac:[{code,title}]` 保存验收条件。
+- `upsert`：`{head,op,item,uploads?}`。实体含 `type,code,title,id,path`，新建不传 id，更新保留 id、编号、父级和类型。类型为 project、ir、sr、ar、case、run、issue、igroup。项目支持 `repositories:[{id,url,defaultBranch,kind}]` 和 `mode`（light、standard、strict）。IR → SR → AR 按 `parent` 编号相连，AR 与 issue 以 `projectIds` 关联项目，AR 以 `ac:[{code,title}]` 保存验收条件。issue 是顶层问题单实体（`issues/<code>/issue.json`，创建时生成 plan/delivery/cases-delta 三篇文档），以 `group` 归属 igroup；igroup 是多级问题单分组（`issues/groups/<code>.json`，`parent` 指向另一 igroup 或空，禁止成环）。`status` 通用状态字段约定取值 draft/analyzing/developing/paused/done/archived。
+- `delete`：`{head,op,code}`，可删除 case、group、run、igroup；删 igroup 时组内 issue 自动解组、子 igroup 自动上挂到被删组的父级。issue 不可删除。
 - `batch`：`{head,op,code,mode,projectIds}`，模式 add/remove/replace，仅修改目标需求及下级 AR 的关联。
-- `doc`：`{head,op,path,text}`，正文不含元数据，保存时保留或生成头部。项目 `projects/<code>/spec/`、AR `requirements/<IR>/<SR>/<AR>/` 下的 Markdown 使用稳定的文件名。模板优先 `projects/<code>/templates/`，其次 `.specflow/templates/`。
+- `doc`：`{head,op,path,text}`，正文不含元数据，保存时保留或生成头部。项目 `projects/<code>/spec/`、AR `requirements/<IR>/<SR>/<AR>/`、issue `issues/<code>/` 下的 Markdown 使用稳定的文件名。模板优先 `projects/<code>/templates/`，其次 `.specflow/templates/`。
+- `asset`：`{head,op:'asset',action:'write'|'mkdir'|'rename'|'delete',path,...}`，管理 `projects/<code>/spec/assets/`、`requirements/.../assets/`、`issues/<code>/assets/` 下的静态资源；文本直存、二进制 base64，单文件 8 MiB；rename 同步替换 owner 范围内 md 引用。读取用 `assetsList({code})`/`assetRead({path})`。
 - `prompt`：`{head,op,name,text}`，个人提示词不通过 state 枚举。
 
 ## 用例和附件
@@ -25,4 +27,4 @@ Node.js 22+ 原生模块，仓内相对路径用 `/`。`core/dispatch.mjs` 同�
 
 ## 浏览器
 
-页面模块导出 `render(el,ctx)`。`web/entities.mjs` 负责工作台、项目和需求，`web/docs.mjs` 负责文档、知识和模板，`web/cases.mjs` 负责用例，其他页面和导航由 `web/main.mjs` 管理。`ctx` 提供 `s,page,code,path,go,save,api,toast,copy,esc,setGuard`；`save` 自动附带 head 并刷新。业务输入须转义，只读状态禁用写入。API 只允许本机同源 POST，请求头 `X-SpecFlow: 1`。监听地址固定为 `127.0.0.1`，默认端口 `42731`。环境变量 `SPECFLOW_PORT` 可指定 1024 至 65535 的十进制端口，预检、Host、Origin 和启动地址使用同一端口。
+页面模块导出 `render(el,ctx)`。`web/entities.mjs` 负责工作台、项目和需求，`web/issues.mjs` 负责问题单，`web/docs.mjs` 负责文档、知识和模板，`web/cases.mjs` 负责用例，其他页面和导航由 `web/main.mjs` 管理。`ctx` 提供 `s,page,code,path,go,save,api,toast,copy,esc,setGuard`；`save` 自动附带 head 并刷新。业务输入须转义，只读状态禁用写入。API 只允许本机同源 POST，请求头 `X-SpecFlow: 1`。监听地址固定为 `127.0.0.1`，默认端口 `42731`。环境变量 `SPECFLOW_PORT` 可指定 1024 至 65535 的十进制端口，预检、Host、Origin 和启动地址使用同一端口。

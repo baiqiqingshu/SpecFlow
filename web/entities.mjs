@@ -1,3 +1,6 @@
+let filterStatus = ''
+let sortMode = 'updated-desc'
+
 const labels = { project: '项目', ir: '初始需求', sr: '系统需求', ar: '分配需求' }
 const next = { ir: 'sr', sr: 'ar' }
 const parentType = { sr: 'ir', ar: 'sr' }
@@ -32,12 +35,13 @@ export function render(el, ctx) {
   const action = (key, text, code = '', primary = false, write = false) =>
     `<button type="button" data-action="${key}" data-code="${h(code)}" class="${primary ? 'primary' : ''}" ${write ? lock : ''}>${key.startsWith('new-') || key === 'append' ? plus : ''}${h(text)}</button>`
   const add = (type, parent = '', primary = true) => action(`new-${type}`, `新建${type === 'project' ? '项目' : type.toUpperCase()}`, parent, primary, true)
-  const tag = value => `<span class="en-tag">${h(value)}</span>`
+  const tag = (value, statusKey = '') => `<span class="en-tag"${statusKey ? ` data-status="${h(statusKey)}"` : ''}>${h(value)}</span>`
   const empty = text => `<div class="en-empty">${h(text)}</div>`
   const title = i => `<b>${h(i.code)}</b> ${h(i.title)}`
-  const states = new Map([['draft','草稿'], ['active','进行中'], ['done','已完成'], ['archived','已归档']])
+  const states = new Map([['draft','草稿'], ['analyzing','分析中'], ['developing','开发中'], ['paused','挂起'], ['done','已完成'], ['archived','已归档']])
   const status = i => states.get(i.status) || i.status || labels[i.type]
-  const line = i => `<button type="button" class="en-line" data-action="open" data-code="${h(i.code)}"><span>${title(i)}</span>${tag(status(i))}</button>`
+  const statusTag = i => tag(status(i), i.status && states.has(i.status) ? i.status : '')
+  const line = i => `<button type="button" class="en-line" data-action="open" data-code="${h(i.code)}"><span>${title(i)}</span>${statusTag(i)}</button>`
   const links = values => values.map(line).join('') || empty('暂无记录')
   const panel = (name, content, tools = '') => `<section class="en-card"><div class="en-bar"><h3>${h(name)}</h3>${tools}</div>${content}</section>`
   const coverage = ar => {
@@ -63,16 +67,31 @@ export function render(el, ctx) {
       ${panel('未关联项目的需求', links(needs.filter(i => !projectIds(i).length)), add('ir'))}`
   }
 
+  const sortBy = {
+    'updated-desc': (a, b) => (+new Date(b.updatedAt || 0) || 0) - (+new Date(a.updatedAt || 0) || 0),
+    'updated-asc': (a, b) => (+new Date(a.updatedAt || 0) || 0) - (+new Date(b.updatedAt || 0) || 0),
+    'created-desc': (a, b) => (+new Date(b.createdAt || 0) || 0) - (+new Date(a.createdAt || 0) || 0),
+    'created-asc': (a, b) => (+new Date(a.createdAt || 0) || 0) - (+new Date(b.createdAt || 0) || 0),
+    'status': (a, b) => {
+      const order = key => states.has(key) ? [...states.keys()].indexOf(key) : states.size
+      return order(a.status) - order(b.status) || String(a.status || '').localeCompare(String(b.status || ''))
+    }
+  }
+  const rank = list => !isProject && sortBy[sortMode] ? [...list].sort(sortBy[sortMode]) : list
+
   function tree(query = '') {
-    const matches = i => [i.code, i.title, i.externalId, i.status, status(i)].join(' ').toLowerCase().includes(query.trim().toLowerCase())
+    const matches = i => {
+      if (![i.code, i.title, i.externalId, i.status, status(i)].join(' ').toLowerCase().includes(query.trim().toLowerCase())) return false
+      return isProject || !filterStatus || i.status === filterStatus
+    }
     const node = i => {
-      const sub = isProject ? '' : children(i).map(node).join('')
+      const sub = isProject ? '' : rank(children(i)).map(node).join('')
       if (!matches(i) && !sub) return ''
       const toggle = sub ? `<button type="button" class="en-toggle" data-action="toggle" aria-expanded="true" aria-label="${h(i.code)} 的下级需求">${icon('M9 5l7 7-7 7')}</button>` : ''
       const button = `<button class="en-node" data-action="open" data-code="${h(i.code)}" aria-current="${i === selected}"><span>${isProject ? '' : tag(i.type.toUpperCase())} ${h(i.code)}</span>${h(i.title)}</button>`
       return `<div class="en-branch">${toggle}${button}</div>${sub ? `<div class="en-sub">${sub}</div>` : ''}`
     }
-    return rows.filter(i => isProject || !parentType[i.type] || byCode.get(i.parent)?.type !== parentType[i.type]).map(node).join('') || empty(query ? '没有匹配项' : '暂无数据')
+    return rank(rows.filter(i => isProject || !parentType[i.type] || byCode.get(i.parent)?.type !== parentType[i.type])).map(node).join('') || empty(query || filterStatus ? '没有匹配项' : '暂无数据')
   }
 
   function detail(i) {
@@ -80,7 +99,7 @@ export function render(el, ctx) {
     const ar = i.type === 'ar'
     const tools = action('edit', '编辑', i.code, false, true) + (next[i.type] ? add(next[i.type], i.code) : '')
     const parent = byCode.get(i.parent)
-    const info = `<div class="en-bar"><div>${tag(labels[i.type])} ${tag(i.status ? status(i) : '未设置状态')}</div><div class="en-tools">${tools}</div></div>
+    const info = `<div class="en-bar"><div>${tag(labels[i.type])} ${i.status ? statusTag(i) : tag('未设置状态')}</div><div class="en-tools">${tools}</div></div>
       <h2>${title(i)}</h2><div class="en-meta">外部编号：${h(i.externalId || '—')} ${parent ? action('open', `上级 · ${parent.code}`, parent.code) : ''}</div>`
     const jumps = (isProject || ar ? action('docs', '查看文档', i.code) : '') +
       (isProject || i.type === 'ir' ? action('cases', '用例树', i.code) : '') +
@@ -102,8 +121,14 @@ export function render(el, ctx) {
   const heading = page === 'home' ? '研发概览' : `${treeName} · ${rows.length}`
   root.innerHTML = `<header class="en-bar"><h2>${heading}</h2><div class="en-tools">${!s.writable ? action('git', '切换可写分支') : ''}${archive}${add(page === 'needs' ? 'ir' : 'project')}</div></header>` +
     (!s.root ? panel('连接项目仓库', empty('打开、初始化或克隆 Git 仓库后开始工作'), action('git', '仓库管理', '', true)) : page === 'home' ? home() :
-      `<div class="en-layout"><aside class="en-card"><div class="en-search"><input type="search" aria-label="搜索${treeName}" placeholder="搜索编号、标题、外部编号">${isProject ? '' : '<button data-action="fold" title="全部折叠" aria-label="全部折叠">' + icon('M5 3l7 6 7-6M5 21l7-6 7 6') + '</button>'}</div><nav aria-label="${treeName}">${tree()}</nav></aside><div class="en-stack">${detail(selected)}</div></div>`)
-  root.querySelector('input[type=search]')?.addEventListener('input', e => { root.querySelector('nav').innerHTML = tree(e.target.value) })
+      `<div class="en-layout"><aside class="en-card"><div class="en-search"><input type="search" aria-label="搜索${treeName}" placeholder="搜索编号、标题、外部编号">${isProject ? '' : '<button data-action="fold" title="全部折叠" aria-label="全部折叠">' + icon('M5 3l7 6 7-6M5 21l7-6 7 6') + '</button>'}</div>${isProject ? '' : `<div class="en-controls"><select aria-label="按状态筛选" data-control="filter"><option value="">全部状态</option>${[...states.entries()].map(([id, text]) => `<option value="${id}" ${id === filterStatus ? 'selected' : ''}>${text}</option>`).join('')}</select><select aria-label="排序方式" data-control="sort">${[['updated-desc', '更新时间↓'], ['updated-asc', '更新时间↑'], ['created-desc', '创建时间↓'], ['created-asc', '创建时间↑'], ['status', '状态']].map(([id, text]) => `<option value="${id}" ${id === sortMode ? 'selected' : ''}>${text}</option>`).join('')}</select></div>`}<nav aria-label="${treeName}">${tree()}</nav></aside><div class="en-stack">${detail(selected)}</div></div>`)
+  const repaintTree = () => {
+    const nav = root.querySelector('nav')
+    if (nav) nav.innerHTML = tree(root.querySelector('input[type=search]')?.value || '')
+  }
+  root.querySelector('input[type=search]')?.addEventListener('input', repaintTree)
+  root.querySelector('[data-control=filter]')?.addEventListener('change', e => { filterStatus = e.target.value; repaintTree() })
+  root.querySelector('[data-control=sort]')?.addEventListener('change', e => { sortMode = e.target.value; repaintTree() })
 
   const field = (label, name, value = '', attrs = '') => `<label>${label}<input name="${name}" value="${h(value)}" ${attrs}></label>`
   const select = (label, name, options, value, required = false) => `<label>${label}<select name="${name}" ${required ? 'required' : ''}>${options.map(([id, text]) => `<option value="${h(id)}" ${id === value ? 'selected' : ''}>${h(text)}</option>`).join('')}</select></label>`
@@ -153,7 +178,10 @@ export function render(el, ctx) {
   function editor(type, item, from) {
     const p = type === 'project'
     const current = item || {}
-    let fields = `<div class="en-cols">${field('编号', 'code', current.code, item ? 'readonly' : 'required')}${field('标题', 'title', current.title, 'required')}${field('外部编号', 'externalId', current.externalId)}${field('状态', 'status', current.status ?? 'draft')}</div>`
+    const statusValue = current.status ?? 'draft'
+    const statusOptions = [...states.entries()].map(([id, text]) => [id, `${text} · ${id}`])
+    if (statusValue && !states.has(statusValue)) statusOptions.push([statusValue, `${statusValue}（历史值）`])
+    let fields = `<div class="en-cols">${field('编号', 'code', current.code, item ? 'readonly' : 'required')}${field('标题', 'title', current.title, 'required')}${field('外部编号', 'externalId', current.externalId)}${select('状态', 'status', statusOptions, statusValue)}</div>`
     if (p) fields += select('管理模式', 'mode', [['light', '轻量'], ['standard', '标准'], ['strict', '严格']], current.mode || 'standard')
     else {
       if (parentType[type]) fields += item ? field('上级需求（已锁定）', 'parent', current.parent, 'readonly') :

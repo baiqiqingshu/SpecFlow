@@ -60,7 +60,16 @@ function demo(){
     ['delivery','验收操作','准备两个员工账号和一间空闲的海棠厅。先执行 TC-001，再分别以其结果为起点执行 TC-002 和 TC-003，核对提示与日历记录。'],
     ['spec-delta','规范变更','将“同一时段不可重复预约”明确为“同一会议室的已确认预约不得重叠”，允许边界相接。']
   ])
-  console.log(`已选中示例仓库：${root}\n个人分支：${branch}\n${project.title}：${ir.code} → ${sr.code} → ${ar.code}，共 ${cases.length} 条用例`)
+  const igroup=add({type:'igroup',code:'IG-ROOM',title:'会议室平台问题'})
+  const igroupSub=add({type:'igroup',code:'IG-URGENT',title:'紧急修复',parent:igroup.code})
+  const issue=add({type:'issue',code:'ISS-001',title:'高峰期热门会议室提交偶发超时',status:'analyzing',projectIds:[project.code],group:igroupSub.code})
+  add({type:'issue',code:'ISS-002',title:'取消预约后日历未及时释放时段',status:'developing',projectIds:[project.code],group:igroup.code})
+  documents(issue,[
+    ['plan','实施方案','复现高峰并发提交，记录锁等待时间；在冲突检查前增加快速占用索引查询，缩短事务持锁时间。'],
+    ['delivery','交付结果','待修复后填写：修复说明、影响范围与回归验证结论。'],
+    ['cases-delta','测试用例变更','计划新增并发提交用例：两名员工同时提交同一会议室重叠时段，仅一人成功。']
+  ])
+  console.log(`已选中示例仓库：${root}\n个人分支：${branch}\n${project.title}：${ir.code} → ${sr.code} → ${ar.code}，共 ${cases.length} 条用例，${2} 条问题单示例`)
 }
 
 try { demo() } catch(e) { console.error(e.message);process.exitCode=1 }

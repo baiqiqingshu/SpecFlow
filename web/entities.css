@@ -15,7 +15,7 @@
 .en-metrics .icon { margin:0; width:30px; height:30px; padding:6px; border-radius:8px; color:var(--accent); background:var(--soft) }
 .en-metrics [data-action=needs] .icon { color:#6544c3; background:#f1eeff }
 .en-metrics [data-action=cases] .icon { color:#087554; background:#e5f7ef }
-.en-metrics strong { color:#112344; font-size:24px; font-weight:700; font-variant-numeric:tabular-nums; line-height:1.3 }
+.en-metrics strong { color:var(--ink); font-size:24px; font-weight:700; font-variant-numeric:tabular-nums; line-height:1.3 }
 .en-card>.en-bar:has(h3) { border-bottom:1px solid var(--line); padding-bottom:7px; min-height:34px }
 .en-card>.en-bar>button:not(.primary) { font-size:12px; padding:3px 6px; min-height:26px; color:var(--accent); border-color:transparent }
 .en-card>.en-bar>button.primary { min-height:28px; font-size:12px; padding:4px 8px }
@@ -24,6 +24,13 @@
 .en-line>:first-child { flex:1 1 55% }
 .en-line>:last-child { max-width:100% }
 .en-tag { display:inline-block; font-size:12px; padding:1px 7px; border-radius:5px; color:var(--deep); background:var(--soft); font-weight:500 }
+.en-tag[data-status=analyzing] { color:#1d4ed8; background:#dbeafe }
+.en-tag[data-status=developing] { color:#93460d; background:#ffedd5 }
+.en-tag[data-status=paused] { color:#475569; background:#e8edf4 }
+.en-tag[data-status=done] { color:#087554; background:#e5f7ef }
+.en-tag[data-status=archived] { color:#3f4a5e; background:#dfe4ec }
+.en-controls { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:5px; margin-top:6px }
+.en-controls select { width:100%; font-size:12px; min-height:28px; padding:3px 24px 3px 8px }
 .en-empty { padding:14px 6px; text-align:center; border:1px dashed var(--line); border-radius:8px; background:#f9fbff }
 .en-layout aside { padding:9px }
 .en-search { display:flex; gap:5px; align-items:center }

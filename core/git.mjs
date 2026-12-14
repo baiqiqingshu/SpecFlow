@@ -35,7 +35,7 @@ function git(root,...args){
     throw Error(`Git ${args[0]} 失败，请检查仓库、权限或合并冲突`)
   }
 }
-const managedRoots=['projects','requirements','knowledge','.specflow']
+const managedRoots=['projects','requirements','issues','knowledge','.specflow']
 function hasRepo(root){return !!root && !!stat(safe(join(root,'.git')))}
 function repo(root){
   check(hasRepo(root),'请选择普通 Git 工作区根目录')
@@ -66,7 +66,7 @@ function active(){
 export function gitState(){
   const {root,users}=settings()
   const user=users[root]||''
-  const state={root,branch:'',branches:[],head:'',writable:false,user,dirty:false,remote:'',log:[],diff:''}
+  const state={root,branch:'',branches:[],head:'',writable:false,user,dirty:false,remote:'',log:[],diff:'',unpushed:null,unpushedAll:false,ahead:[]}
   if(!hasRepo(root)) return {...state,root:''}
   repo(root)
   state.branch=current(root)
@@ -77,6 +77,19 @@ export function gitState(){
   state.head=headOf(root)
   state.writable=own(state.branch,user) && !state.dirty
   state.log=lines(git(root,'log','-20','--format=%h %as %s'))
+  if(state.remote && state.branch){
+    const ref=`refs/remotes/origin/${state.branch}`
+    try {
+      state.unpushed=parseInt(git(root,'rev-list','--count',`${ref}..HEAD`),10)
+      if(state.unpushed) state.ahead=lines(git(root,'log','-10','--format=%h %s',`${ref}..HEAD`))
+    } catch {
+      try {
+        state.unpushed=parseInt(git(root,'rev-list','--count','HEAD'),10)
+        state.unpushedAll=!!state.unpushed
+        if(state.unpushed) state.ahead=lines(git(root,'log','-10','--format=%h %s','HEAD'))
+      } catch {state.unpushed=null;state.unpushedAll=false;state.ahead=[]}
+    }
+  }
   const base=state.branches.includes('master')?'refs/heads/master':'HEAD'
   state.diff=git(root,'diff','--no-ext-diff','--no-textconv','--no-renames','--stat',base,'--',...managedRoots)
   return state
@@ -146,7 +159,16 @@ export function gitAction(action,data={}){
   return gitState()
 }
 
-function managed(path){return managedRoots.includes(path.split('/')[0]) && /\/.+\.(?:json|md|txt)$/i.test(path)}
+const textExt=/\.(?:json|md|txt|csv|sql|xml|svg)$/i
+function inAssets(path){
+  return /^projects\/[^/]+\/spec\/assets\/./.test(path) || /^requirements\/[^/]+\/[^/]+\/[^/]+\/assets\/./.test(path) || /^issues\/[^/]+\/assets\/./.test(path)
+}
+export function isTextAsset(path){return textExt.test(path)}
+function managed(path){
+  if(!managedRoots.includes(path.split('/')[0])) return false
+  if(inAssets(path)) return true
+  return /\/.+\.(?:json|md|txt)$/i.test(path)
+}
 function target(root,path){
   for(const part of path.split('/')){
     check(part && part!=='.' && part!=='..' && !/[\\:*?"<>|\x00-\x1f~]|[. ]$/.test(part) &&
@@ -170,6 +192,7 @@ export function readFiles(){
   repo(root)
   for(const path of git(root,'ls-files','-z','--',...managedRoots).split('\0')){
     if(!managed(path)) continue
+    if(inAssets(path) && !isTextAsset(path)) continue
     const file=target(root,path)
     if(stat(file)) files[path]=readFileSync(file,'utf8')
   }
@@ -184,20 +207,56 @@ export function saveFiles(files,head,message){
   const paths=Object.keys(files)
   check(paths.length && new Set(paths.map(p=>p.toLowerCase())).size===paths.length,'文件列表为空或路径重复')
   let prompt=false
-  const writes=paths.map(path=>{
+  const writes=[],deletes=[]
+  for(const path of paths){
     if(path.startsWith(`users/${user}/`) && /^users\/[^/]+\/[^/]+\.md$/.test(path)) prompt=true
     else check(managed(path)||attachment(path),'不允许写入此路径')
-    check(typeof files[path]==='string','文件内容必须为文本')
-    return [target(root,path),files[path],attachment(path)?'wx':'w']
-  })
+    const file=target(root,path)
+    if(files[path]===null) deletes.push(path)
+    else {
+      let content=files[path]
+      if(content && typeof content==='object'){
+        check(inAssets(path) && typeof content.base64==='string' && Object.keys(content).every(k=>k==='base64'),'二进制内容无效')
+        content=Buffer.from(content.base64,'base64')
+      }else check(typeof content==='string','文件内容必须为文本')
+      writes.push([file,content,attachment(path)?'wx':'w'])
+    }
+  }
+  if(deletes.length){
+    const tracked=new Set(git(root,'ls-files','-z','--',...deletes).split('\0'))
+    check(deletes.every(path=>tracked.has(path)),'无法删除未跟踪文件')
+  }
   check(prompt || (typeof message==='string' && message.trim() && !message.includes('\0')),'提交信息不能为空')
   for(const [file,text,flag] of writes){
     mkdirSync(dirname(file),{recursive:true})
     writeFileSync(safe(file,true),text,{flag})
   }
   check(current(root)===branch && headOf(root)===head,'分支或 HEAD 已变化，请检查工作区')
-  git(root,'add','--',...paths)
+  if(deletes.length) git(root,'rm','--',...deletes)
+  if(writes.length) git(root,'add','--',...paths.filter(path=>files[path]!==null))
   if(!git(root,'diff','--cached','--name-only','--',...paths)) return {head}
   git(root,...identity(user),'commit','--only','-m',prompt?'保存个人提示词':message,'--',...paths)
   return {head:headOf(root)}
 }
+
+export function gitList(prefix){
+  const {root}=settings()
+  if(!hasRepo(root)) return []
+  repo(root)
+  return git(root,'ls-files','-z','--',prefix).split('\0').filter(Boolean)
+}
+const assetLimit=8*1024*1024
+export function readAsset(path){
+  const {root}=settings()
+  repo(root)
+  check(typeof path==='string' && inAssets(path),'非资产路径')
+  const file=target(root,path)
+  const s=stat(file)
+  check(s?.isFile() && s.size<=assetLimit,'资产不存在或超过 8 MiB')
+  const binary=!isTextAsset(path)
+  const data=readFileSync(file)
+  return binary
+    ? {path,base64:data.toString('base64'),size:s.size,binary:true}
+    : {path,text:data.toString('utf8'),size:s.size,binary:false}
+}
+export function inAssetsPath(path){return inAssets(path)}

@@ -1,12 +1,14 @@
 ﻿import {render as entities} from './entities.mjs'
 import {render as cases} from './cases.mjs'
 import {render as docs} from './docs.mjs'
+import {render as issues} from './issues.mjs'
+import {render as help} from './help.mjs'
 
 const $ = id => document.getElementById(id)
 const view = $('view')
-const pages = {home:'工作台',projects:'项目管理',needs:'需求管理',docs:'文档中心',cases:'测试用例',knowledge:'项目知识',templates:'模板管理',skills:'技能工作流',git:'版本仓库',settings:'本机设置'}
-const groups = {home:'研发空间',knowledge:'知识与规范',git:'工作区'}
-const icons = ['M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z','M2 6V4h8l3 3h9v13H2z M2 10h20','M9 5h12M9 12h12M9 19h12M3 5h1M3 12h1M3 19h1','M5 2h9l5 5v15H5z M14 2v6h5M9 12h6M9 16h6','M4 4h16v16H4z M8 12l3 3 6-7','M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14','M3 4h18v16H3z M3 10h18M10 10v10','M13 2L4 14h7l-1 8 10-13h-8z','M6 3v13m0 0a3 3 0 1 0 .1 0M18 9a3 3 0 1 0-.1 0M18 9q0 6-12 7','M3 7h5m4 0h9M3 17h10m4 0h4M8 5h4v4H8zM13 15h4v4h-4z']
+const pages = {home:'工作台',skills:'技能工作流',docs:'文档中心',knowledge:'项目知识',templates:'模板管理',needs:'需求管理',issues:'问题单',projects:'项目管理',cases:'测试用例',git:'版本仓库',settings:'本机设置',help:'帮助'}
+const groups = {home:'研发空间',needs:'需求与测试',git:'工作区'}
+const icons = ['M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z','M13 2L4 14h7l-1 8 10-13h-8z','M5 2h9l5 5v15H5z M14 2v6h5M9 12h6M9 16h6','M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14','M3 4h18v16H3z M3 10h18M10 10v10','M9 5h12M9 12h12M9 19h12M3 5h1M3 12h1M3 19h1','M5 3v18M5 4h13l-3 4 3 4H5','M2 6V4h8l3 3h9v13H2z M2 10h20','M4 4h16v16H4z M8 12l3 3 6-7','M6 3v13m0 0a3 3 0 1 0 .1 0M18 9a3 3 0 1 0-.1 0M18 9q0 6-12 7','M3 7h5m4 0h9M3 17h10m4 0h4M8 5h4v4H8zM13 15h4v4h-4z','M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M12 8v5M12 16.5v.5']
 const esc = value => String(value ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
 let s, code, path, page = 'home', timer, workflow
 function toast(message) {
@@ -15,8 +17,12 @@ function toast(message) {
   $('notice').hidden = false
   timer = setTimeout(()=> $('notice').hidden = true,4500)
 }
+let token = new URLSearchParams(location.search).get('token') || localStorage.getItem('specflow-token') || ''
+if (new URLSearchParams(location.search).get('token')) localStorage.setItem('specflow-token',token)
 async function api(action,data={}) {
-  const res = await fetch('/api',{method:'POST',headers:{'Content-Type':'application/json','X-SpecFlow':'1'},body:JSON.stringify({action,data})})
+  const headers = {'Content-Type':'application/json','X-SpecFlow':'1'}
+  if (token) headers['x-specflow-token'] = token
+  const res = await fetch('/api',{method:'POST',headers,body:JSON.stringify({action,data})})
   const body = await res.json()
   if (!res.ok || body.error) throw Error(body.error || `请求失败 ${res.status}`)
   return body.result
@@ -113,6 +119,8 @@ function render() {
   $('branch').dataset.state = !s.root ? 'offline' : s.dirty ? 'dirty' : s.writable ? 'writable' : 'readonly'
   $('branch').querySelector('span').textContent = s.root ? `${s.branch || '未检出'} · ${s.dirty?'有改动':s.writable?'可写':'只读'}` : '连接仓库'
   $('branch').title = `Git 仓库：${$('branch').textContent.trim()}`
+  updateUnpushed()
+  updateSyncMaster()
   const current = $('nav').querySelector('[aria-current]')
   if ($('nav').scrollWidth > $('nav').clientWidth) current?.scrollIntoView({block:'nearest',inline:'nearest'})
   const snapshot = s
@@ -126,12 +134,100 @@ function render() {
   setGuard(null)
   view.replaceChildren(el)
   if (['home','projects','needs'].includes(page)) entities(el,ctx)
+  else if (page==='issues') issues(el,ctx)
   else if (page==='cases') cases(el,ctx)
   else if (page==='git') git(el)
   else if (page==='settings') settings(el,save)
   else if (page==='skills') skills(el)
+  else if (page==='help') help(el,ctx)
   else docs(el,ctx)
 }
+function updateUnpushed() {
+  let badge = $('unpushed')
+  const show = s.root && (s.unpushed > 0 || s.unpushedAll)
+  if (!show) {
+    badge?.remove()
+    closeAhead()
+    return
+  }
+  if (!badge) {
+    badge = document.createElement('button')
+    badge.id = 'unpushed'
+    badge.type = 'button'
+    $('branch').after(badge)
+    badge.onclick = toggleAhead
+  }
+  badge.textContent = `↑${s.unpushed > 0 ? s.unpushed + ' ' : ''}未推送`
+  badge.title = s.unpushedAll ? '当前分支从未推送到远程，点击查看' : `${s.unpushed} 个本地提交尚未推送到远程，点击查看`
+}
+function updateSyncMaster() {
+  let btn = $('sync-master')
+  if (!btn) {
+    btn = document.createElement('button')
+    btn.id = 'sync-master'
+    btn.type = 'button'
+    btn.innerHTML = `<svg width="13" height="13" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.3M21 4v5h-5"/></svg><span>同步</span>`
+    $('branch').after(btn)
+    btn.onclick = syncMaster
+  }
+  const ok = !!(s.root && s.writable && !s.dirty)
+  btn.disabled = !ok
+  btn.title = !s.root ? '请先连接仓库'
+    : s.dirty ? '工作区有未提交变更'
+    : !s.writable ? '请先切换到可写个人分支'
+    : '同步 master 并合并到当前分支'
+}
+async function syncMaster() {
+  if (!confirm('确认同步并合并 master 到当前分支？')) return
+  const btn = $('sync-master')
+  btn.disabled = true
+  btn.querySelector('span').textContent = '同步中…'
+  try {
+    await api('sync',{})
+    toast('同步完成')
+    await reload()
+  } catch(e) {
+    toast(e.message)
+    btn.querySelector('span').textContent = '同步'
+    updateSyncMaster()
+  }
+}
+function closeAhead() {
+  $('ahead-panel')?.remove()
+  document.removeEventListener('pointerdown',outsideAhead)
+}
+function outsideAhead(e) {
+  if (!e.target.closest('#ahead-panel,#unpushed')) closeAhead()
+}
+function toggleAhead() {
+  if ($('ahead-panel')) { closeAhead(); return }
+  const panel = document.createElement('div')
+  panel.id = 'ahead-panel'
+  panel.setAttribute('role','dialog')
+  panel.setAttribute('aria-label','未推送提交')
+  const list = (s.ahead || []).map(line=>`<li>${esc(line)}</li>`).join('') || '<li class="muted">暂无提交摘要</li>'
+  panel.innerHTML = `<h3>${s.unpushedAll ? '分支尚未推送过' : `${s.unpushed} 个提交待推送`}</h3><ul>${list}</ul>
+    <div class="row"><button id="push-now" class="primary">推送到 origin</button><button id="ahead-close">关闭</button></div>`
+  document.body.append(panel)
+  $('ahead-close').onclick = closeAhead
+  $('push-now').onclick = async ()=>{
+    if (!confirm(`确认推送当前分支 ${s.branch} 到 origin？`)) return
+    const btn = $('push-now')
+    btn.disabled = true
+    try {
+      await api('push',{})
+      toast('已推送')
+      closeAhead()
+      await reload()
+    } catch(e) {
+      btn.disabled = false
+      toast(e.message)
+    }
+  }
+  document.addEventListener('pointerdown',outsideAhead)
+  $('push-now').focus({preventScroll:true})
+}
+document.addEventListener('keydown',e=>{ if (e.key==='Escape') closeAhead() })
 $('nav').onclick = e => { const btn=e.target.closest('button'); if(btn) go(btn.dataset.page) }
 $('branch').onclick = ()=>go('git')
 $('refresh').onclick = reload
@@ -228,6 +324,26 @@ function settings(el,save) {
     toast('已保存个人提示词')
   })
 }
+export function buildCommand(w, key, s, context) {
+  const root = s.appRoot.replaceAll('\\','/').replace(/\/+$/,'')
+  const inputs = [].concat(w.inputs || []).join('、')
+  const lines = [`/sf ${w.id} ${key}`,`读取 Skill：${root}/.agents/skills/sf/SKILL.md`,
+    `执行 CLI 前，请在应用目录（${s.appRoot}）打开 PowerShell，先检查随包的 Node 和 Git。两者均存在时，仅在当前终端将其目录临时置于 PATH 最前；源码版沿用系统环境。`,
+    `if ((Test-Path -LiteralPath './runtime/node.exe' -PathType Leaf) -and (Test-Path -LiteralPath './runtime/git/cmd/git.exe' -PathType Leaf)) { $env:Path = "$PWD\\runtime;$PWD\\runtime\\git\\cmd;$env:Path" }`,
+    '在同一终端执行 CLI：node ./cli.mjs list',
+    `规格仓：${s.root} · 分支：${s.branch}`,`输入：${inputs}；产出：${w.output}`,
+    `已有项目或 AR 请运行 node ./cli.mjs context '${key.replaceAll("'","''")}'`]
+  if (context) {
+    const list = [
+      ...['indexes','rules','templates','documents'].flatMap(k=>context[k].map(f=>f.path)),
+      ...context.requirements.map(a=>`${a.code} ${a.title} · 未覆盖 AC：${a.uncovered.join('、')||'无'}`),
+      ...context.projects.flatMap(p=>p.repositories.map(r=>`${p.code}/${r.id} · ${r.root||r.state} · ${r.base} → ${r.branch}`))
+    ]
+    lines.push('上下文清单：项目索引、业务规则、模板、AR 文档、验收覆盖与关联仓库。',...list.map(x=>`- ${x}`))
+  }
+  lines.push('先核对仓库与分支，未经授权不推送、不部署。')
+  return lines.join('\n')
+}
 function skills(el) {
   const targets = s.items.filter(i=>['project','ar'].includes(i.type))
   const flows = s.workflows
@@ -243,6 +359,7 @@ function skills(el) {
     <div class="split"><nav aria-label="工作流列表" class="card stack" id="flows">${flows.map((w,i)=>`<button data-index="${i}"><small>${esc(w.stage)} · ${esc(w.id)}</small>${esc(w.title)}</button>`).join('') || '<div class="muted">暂无可用工作流</div>'}</nav>
     <div class="stack"><section class="card stack"><label>项目或 AR 编号<input list="targets" id="target" autocomplete="off" placeholder="选择或输入编号" value="${esc(targets.find(t=>t.code===code)?.code || targets[0]?.code)}"></label>
     <datalist id="targets">${targets.map(t=>option(t.code,t.title)).join('')}</datalist>
+    <div class="row"><button id="opendoc" type="button">打开文档</button></div>
     <div id="description"></div><textarea id="command" aria-label="指令预览" rows="10" readonly></textarea>
     <div class="row"><button id="copy" class="primary">复制指令</button><button id="select">全选</button><button id="preview">预览上下文</button></div></section>
     <div id="context" class="stack" aria-live="polite"></div></div></div></div>`
@@ -270,20 +387,7 @@ function skills(el) {
     for (const b of $('flows').children) b.setAttribute('aria-pressed',flows[b.dataset.index]===w)
     const inputs = [].concat(w.inputs || []).join('、')
     $('description').innerHTML=`<h2>${esc(w.title)}</h2><div class="muted">输入：${esc(inputs)}<br>产出：${esc(w.output)}</div>`
-    const key = id || '<编号>'
-    const list = context ? [
-      ...['indexes','rules','templates','documents'].flatMap(k=>context[k].map(f=>f.path)),
-      ...context.requirements.map(a=>`${a.code} ${a.title} · 未覆盖 AC：${a.uncovered.join('、')||'无'}`),
-      ...context.projects.flatMap(p=>p.repositories.map(r=>`${p.code}/${r.id} · ${r.root||r.state} · ${r.base} → ${r.branch}`))
-    ] : []
-    command.value = [`/sf ${w.id} ${key}`,`读取 Skill：${root}/.agents/skills/sf/SKILL.md`,
-      `执行 CLI 前，请在应用目录（${s.appRoot}）打开 PowerShell，先检查随包的 Node 和 Git。两者均存在时，仅在当前终端将其目录临时置于 PATH 最前；源码版沿用系统环境。`,
-      `if ((Test-Path -LiteralPath './runtime/node.exe' -PathType Leaf) -and (Test-Path -LiteralPath './runtime/git/cmd/git.exe' -PathType Leaf)) { $env:Path = "$PWD\\runtime;$PWD\\runtime\\git\\cmd;$env:Path" }`,
-      '在同一终端执行 CLI：node ./cli.mjs list',
-      `规格仓：${s.root} · 分支：${s.branch}`,`输入：${inputs}；产出：${w.output}`,
-      `已有项目或 AR 请运行 node ./cli.mjs context '${key.replaceAll("'","''")}'`,
-      '上下文清单：项目索引、业务规则、模板、AR 文档、验收覆盖与关联仓库。',...list.map(x=>`- ${x}`),
-      '先核对仓库与分支，未经授权不推送、不部署。'].join('\n')
+    command.value = buildCommand(w, id || '<编号>', s, context)
   }
   $('flows').onclick = e=>{
     const b = e.target.closest('button')
@@ -291,6 +395,11 @@ function skills(el) {
   }
   input.oninput = ()=>{ revision++; context=null; panel.replaceChildren(); update() }
   $('copy').onclick = ()=>copy(command.value)
+  $('opendoc').onclick = ()=>{
+    const id = input.value.trim()
+    if (id) go('docs',id)
+    else toast('请先输入项目或 AR 编号')
+  }
   $('select').onclick = ()=>{command.focus();command.select()}
   $('preview').onclick = async ()=>{
     const request = ++revision
@@ -320,4 +429,42 @@ function skills(el) {
   }
   update()
 }
+// 左侧导航栏宽度拖动（追加式增强，双击手柄恢复默认）
+;(() => {
+  const KEY = 'specflow-rail-w', MIN = 160, MAX = 400
+  const saved = +localStorage.getItem(KEY)
+  if (saved) document.documentElement.style.setProperty('--rail-w', Math.min(MAX, Math.max(MIN, saved)) + 'px')
+  const grip = document.createElement('div')
+  grip.id = 'rail-grip'
+  grip.title = '拖动调整侧栏宽度，双击恢复默认'
+  grip.setAttribute('role', 'separator')
+  grip.setAttribute('aria-orientation', 'vertical')
+  grip.setAttribute('aria-label', '调整侧栏宽度')
+  document.body.append(grip)
+  const clamp = width => Math.min(MAX, Math.max(MIN, width))
+  grip.addEventListener('pointerdown', event => {
+    event.preventDefault()
+    grip.setPointerCapture(event.pointerId)
+    grip.dataset.active = '1'
+    const move = e => {
+      const width = clamp(Math.round(e.clientX))
+      document.documentElement.style.setProperty('--rail-w', width + 'px')
+      localStorage.setItem(KEY, String(width))
+    }
+    const up = () => {
+      delete grip.dataset.active
+      grip.removeEventListener('pointermove', move)
+      grip.removeEventListener('pointerup', up)
+      grip.removeEventListener('pointercancel', up)
+    }
+    grip.addEventListener('pointermove', move)
+    grip.addEventListener('pointerup', up)
+    grip.addEventListener('pointercancel', up)
+  })
+  grip.addEventListener('dblclick', () => {
+    localStorage.removeItem(KEY)
+    document.documentElement.style.removeProperty('--rail-w')
+  })
+})()
+
 reload()
