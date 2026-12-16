@@ -108,11 +108,11 @@ function ancestors(items,item){
 export function context(s,code){
   const visible=s.items.filter(i=>!forbidden(i.path||'')&&!i.path?.startsWith('.specflow/'))
   const items=new Map(visible.map(i=>[i.code,i])), selected=items.get(code)
-  if(!['ar','project'].includes(selected?.type)) throw Error('请选择 AR 或项目编号')
+  if(!['ar','project','issue'].includes(selected?.type)) throw Error('请选择 AR、项目或问题单编号')
   const chain=i=>ancestors(items,i)
   const projects=selected.type==='project'?[selected]:visible.filter(i=>i.type==='project'&&selected.projectIds?.includes(i.code))
-  const ars=selected.type==='ar'?[selected]:visible.filter(i=>i.type==='ar'&&i.projectIds?.includes(code))
-  const files=s.files||{}, indexes=[], templates=[], rules=[], documents=[]
+  const ars=selected.type==='ar'?[selected]:selected.type==='issue'?[]:visible.filter(i=>i.type==='ar'&&i.projectIds?.includes(code))
+  const files=s.files||{}, indexes=[], templates=[], rules=[], specs=[], documents=[]
   const arDirs=new Map(), modules=new Map(projects.map(p=>[p.code,new Set()]))
   const arByCode=new Map(ars.map(a=>[a.code,a]))
   const relatedCases=visible.filter(i=>i.type==='case'&&arByCode.has(i.parent))
@@ -133,12 +133,17 @@ export function context(s,code){
       for(const c of relatedCases) if(c.parent===a.code&&c.module) names.add(c.module)
     }
   }
+  // 问题单：issues/<code>/*.md（现象、原因、方案、测试步骤、交付实施报告、更新报告及历史文档）整体作为 documents。
+  const issueDir=selected.type==='issue'?`${selected.path.slice(0,selected.path.lastIndexOf('/'))}/`:''
   for(const path of Object.keys(files).sort()){
     if(forbidden(path)||path.includes('\\')||!path.endsWith('.md')) continue
     const dir=path.slice(0,path.lastIndexOf('/')+1), name=path.slice(dir.length)
     const requirement=arDirs.get(dir)
     let owner, target
-    if(path.startsWith('.specflow/templates/')){
+    if(issueDir&&dir===issueDir){
+      owner=selected.code
+      target=documents
+    } else if(path.startsWith('.specflow/templates/')){
       owner='global'
       target=templates
     } else if(requirement){
@@ -155,9 +160,10 @@ export function context(s,code){
         if(!match||!names.has(match[1])) continue
       }
     }
-    if(target!==templates){
+    if(target!==templates&&target!==documents){
       if(name==='index.md') target=indexes
-      else if(/^(business[-_ ]?)?rules?([._-]|$)|业务规则/i.test(name)) target=rules
+      else if(/^(business[-_ ]?)?rules?([._-]|$)|业务规则|^features\.md$/i.test(name)) target=rules
+      else if(!target&&/^(?:spec\/)?[^/]+$/.test(path.replace(/^projects\/[^/]+\//,''))&&path.startsWith('projects/')) target=specs
     }
     if(target){
       const text=String(files[path]).trim()
@@ -176,7 +182,7 @@ export function context(s,code){
       uncovered:coverage.filter(x=>!x.covered).map(x=>x.code)}
   })
   const localRepos=projects.some(p=>p.repositories?.length)?repositories():[]
-  return {selected:brief(selected),indexes,templates,rules,documents,requirements,
+  return {selected:brief(selected),indexes,templates,rules,specs,documents,requirements,
     projects:projects.map(p=>({...brief(p),mode:p.mode,repositories:(p.repositories||[]).map(r=>({
       id:r.id,kind:r.kind,base:r.defaultBranch||'main',branch:`feature/${String(code).replace(/[^\w-]+/g,'-')}`,
       ...resolveRepo(localRepos,r)

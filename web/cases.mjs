@@ -2,6 +2,7 @@ const results = {passed:'通过', failed:'失败', blocked:'阻塞'}
 const types = {project:'项目', ir:'IR', sr:'SR', ar:'AR', case:'用例', group:'分组'}
 const limit = 8 * 1024 * 1024
 const list = value => Array.isArray(value) ? value : []
+const nat = (a,b) => String(a).localeCompare(String(b),'zh',{numeric:true})
 const name = item => [item.code, item.title].filter(Boolean).join(' · ')
 const files = item => list(item.attachments).filter(f => f?.id && f.name)
 const size = n => n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KiB` : `${(n / 1024 / 1024).toFixed(2)} MiB`
@@ -53,6 +54,22 @@ function indexCases(items) {
     const g = x?.group ? index.get(x.group) : null
     return g?.type === 'group' && g.parent === x.parent ? g : null
   }
+  // 分组树：group.group 缺失、指向不存在/跨 AR 的分组、或构成环时，一律按顶层处理
+  const rawUp = g => {
+    const p = g.group ? index.get(g.group) : null
+    return p?.type === 'group' && p !== g && p.parent === g.parent ? p : null
+  }
+  const gUp = new Map()
+  for (const g of ofType('group')) {
+    let c = rawUp(g)
+    const seen = new Set()
+    while (c && c !== g && !seen.has(c)) { seen.add(c); c = rawUp(c) }
+    gUp.set(g, c === g ? null : rawUp(g))
+  }
+  const isUnder = (code,ancestor) => {
+    for (let g = index.get(code); g?.type === 'group'; g = gUp.get(g)) if (g.code === ancestor) return true
+    return false
+  }
   const ars = ofType('ar'), stats = new Map()
   for (const a of ars) stats.set(a,{tests:[], covered:new Set(), ac:list(a.ac).filter(c=>c?.code)})
   for (const t of ofType('case')) {
@@ -73,15 +90,52 @@ function indexCases(items) {
       const g = groupOf(x)
       if (g) p = g
       if (x.parentCase && !invalid.has(x) && index.get(x.parentCase)) p = index.get(x.parentCase)
-    }
+    } else if (x.type === 'group') p = gUp.get(x) || owner
     if (!children.has(p)) children.set(p,[])
     children.get(p).push(x)
   }
+  const rank = {group:0, case:1}
+  for (const arr of children.values()) arr.sort((a,b)=>(rank[a.type] ?? 2)-(rank[b.type] ?? 2) || (a.type === 'run' ? 0 : nat(a.code,b.code)))
   const below = x => children.get(x) || []
   const history = t => below(t).filter(x=>x.type === 'run')
   const irOf = a => parent(parent(a,'sr'),'ir')
-  const groupsOf = a => [...index.values()].filter(x=>x.type === 'group' && x.parent === a?.code)
-  return {index,ars,stats,invalid,skipped,below,history,irOf,irs:ofType('ir'),projects:ofType('project'),groupsOf,groupOf}
+  const groupsOf = a => [...index.values()].filter(x=>x.type === 'group' && x.parent === a?.code).sort((a,b)=>nat(a.code,b.code))
+  const subs = new Map(), direct = new Map()
+  for (const g of ofType('group')) {
+    const host = gUp.get(g) || parent(g,'ar')
+    if (!host) continue
+    if (!subs.has(host)) subs.set(host,[])
+    subs.get(host).push(g)
+  }
+  for (const t of ofType('case')) {
+    const host = groupOf(t) || parent(t,'ar')
+    if (!host) continue
+    if (!direct.has(host)) direct.set(host,[])
+    direct.get(host).push(t)
+  }
+  for (const arr of [...subs.values(),...direct.values()]) arr.sort((a,b)=>nat(a.code,b.code))
+  const subgroups = x => subs.get(x) || []
+  const casesIn = x => direct.get(x) || []
+  const memo = new Map()
+  const rollup = g => {
+    if (memo.has(g)) return memo.get(g)
+    const r = {groups:0, cases:casesIn(g).length}
+    for (const k of subgroups(g)) { const m = rollup(k); r.groups += 1 + m.groups; r.cases += m.cases }
+    memo.set(g,r)
+    return r
+  }
+  const groupTree = a => {
+    const out = []
+    const walk = (x,depth) => { for (const g of subgroups(x)) { out.push({g,depth}); walk(g,depth+1) } }
+    walk(a,0)
+    return out
+  }
+  const gpath = g => {
+    const names = []
+    for (let x = g; x; x = gUp.get(x)) names.unshift(x.title || x.code)
+    return names.join(' › ')
+  }
+  return {index,ars,stats,invalid,skipped,below,history,irOf,irs:ofType('ir'),projects:ofType('project'),groupsOf,groupOf,subgroups,casesIn,rollup,groupTree,gUp,isUnder,gpath}
 }
 
 let restoring
@@ -96,7 +150,7 @@ export function render(el,ctx) {
   const root = document.createElement('section')
   root.className = 'sf-cases'
   el.replaceChildren(root)
-  let {index,ars,stats,invalid,skipped,below,history,irOf,irs,projects,groupsOf,groupOf} = indexCases(s.items)
+  let {index,ars,stats,invalid,skipped,below,history,irOf,irs,projects,groupsOf,groupOf,subgroups,casesIn,rollup,groupTree,gUp,isUnder,gpath} = indexCases(s.items)
   const safe = v => esc(String(v ?? ''))
   const readonly = !s.writable
   const selected = index.get(ctx.code)
@@ -116,10 +170,11 @@ export function render(el,ctx) {
   const locations = new Map()
   let selCode = target?.code || ''
   function reindex() {
-    ;({index,ars,stats,invalid,skipped,below,history,irOf,irs,projects,groupsOf,groupOf} = indexCases(s.items))
+    ;({index,ars,stats,invalid,skipped,below,history,irOf,irs,projects,groupsOf,groupOf,subgroups,casesIn,rollup,groupTree,gUp,isUnder,gpath} = indexCases(s.items))
     if (target) target = index.get(target.code) || null
     if (scope) scope = index.get(scope.code)
   }
+  const gOptions = (a,value,skip) => groupTree(a).filter(({g})=>!skip || (g !== skip && !isUnder(g.code,skip.code))).map(({g,depth})=>option(g.code,`${'  '.repeat(depth)}${depth?'└ ':''}${g.code} · ${g.title}`,value)).join('')
   const option = (v,label,value) => `<option value="${safe(v)}" ${v===value?'selected':''}>${safe(label)}</option>`
   const empty = msg => `<div class="sc-empty">${safe(msg)}</div>`
   const button = (action,label,item,svg='',cls='',disabled=false,attrs='') => `<button type="button" data-action="${action}" data-code="${safe(item?.code ?? '')}" class="${cls}" ${disabled?'disabled':''} ${attrs}>${icon(svg)}${safe(label)}</button>`
@@ -145,39 +200,68 @@ export function render(el,ctx) {
     paintSide()
   }
 
-  function row(t) {
+  const moreBtn = (x,cls='') => button('menu','⋯',x,'',cls,false,'aria-label="更多操作（含移动到…）" aria-haspopup="menu" title="更多操作"')
+  function row(t,depth=0,anc=[]) {
     const runs = history(t), count = files(t).length
     const g = groupOf(t)
     const records = runs.map(r=>`<tr class="sc-run" hidden><td colspan="2">${safe(name(r))}</td><td><span class="sc-tag" data-result="${safe(r.result)}">${safe(results[r.result] || r.result)}</span></td><td class="sc-proof">${safe(r.evidence || '—')}</td><td>${copy(r)}</td></tr>`).join('')
-    return `<tr data-case="${safe(t.code)}" data-group="${safe(g?.code || '')}"><td>${button('show',name(t),t,'','sc-link')}${warn(t)}${t.parentCase ? `<small>上级 · ${safe(t.parentCase)}</small>` : ''}</td>
-      <td>${safe(g ? `${g.code} ${g.title}` : '—')}</td><td>${safe(t.module || '—')}</td><td>${safe(list(t.acIds).join('、') || '—')}</td>
+    return `<tr data-case="${safe(t.code)}" data-group="${safe(g?.code || '')}" data-anc="${safe(anc.join(' '))}" ${readonly?'':`draggable="true" data-drag="${safe(t.code)}"`}><td style="--d:${depth}" class="sc-indent">${button('show',name(t),t,'','sc-link')}${warn(t)}${t.parentCase ? `<small>上级 · ${safe(t.parentCase)}</small>` : ''}</td>
+      <td>${safe(g ? gpath(g) : '—')}</td><td>${safe(t.module || '—')}</td><td>${safe(list(t.acIds).join('、') || '—')}</td>
       <td>${button('history',`执行 ${runs.length} 条`,t,'','',!runs.length,'aria-expanded="false"')}</td>
-      <td><div class="sc-tools">${button('example',count ? `示例 · ${count} 附件` : '示例',t,'doc')}${controls(t,true)}</div></td></tr>${records}`
+      <td><div class="sc-tools">${button('example',count ? `示例 · ${count} 附件` : '示例',t,'doc')}${controls(t,true)}${readonly?'':moreBtn(t)}</div></td></tr>${records}`
+  }
+  function groupRow(g,depth,anc) {
+    const r = rollup(g), open = !folded.has(g.code), hasKids = r.groups + r.cases > 0
+    const toggle = hasKids ? button('toggle','',g,open?'minus':'add','sc-toggle sc-gtoggle',false,`aria-expanded="${open}" aria-label="切换 ${safe(g.code)} 下级"`) : '<span class="sc-gtoggle sc-gspacer"></span>'
+    const tools = readonly ? '' : button('newsub','子分组',g,'folder','',false,'aria-label="新建子分组" title="新建子分组"') + button('newin','新建用例',g,'add','',false,'aria-label="在此分组新建用例"') + moreBtn(g)
+    return `<tr class="sc-grow" data-gcode="${safe(g.code)}" data-group-row="1" data-anc="${safe(anc.join(' '))}" ${readonly?'':`draggable="true" data-drag="${safe(g.code)}"`}><td colspan="5" style="--d:${depth}" class="sc-indent">${toggle}<button type="button" class="sc-gname" data-action="node" data-code="${safe(g.code)}" title="查看分组，拖动可移动到其他分组">${icon('folder')}<b>${safe(g.title || '未命名')}</b><small>${safe(g.code)}</small></button><small class="sc-rollup">${r.groups} 子分组 · ${r.cases} 用例</small></td><td><div class="sc-tools">${tools}</div></td></tr>`
+  }
+  function tableRows(a) {
+    const out = []
+    const walk = (host,depth,anc) => {
+      const groups = subgroups(host), tests = casesIn(host)
+      for (const g of groups) { out.push(groupRow(g,depth,anc)); walk(g,depth+1,[...anc,g.code]) }
+      if (host === a && groups.length && tests.length) out.push(`<tr class="sc-ungrouped" data-ungrouped="1" data-ar="${safe(a.code)}"><td colspan="6">未分组 · ${tests.length} 用例<small>（拖到这里可移出分组）</small></td></tr>`)
+      for (const t of tests) out.push(row(t,host === a ? 0 : depth,anc))
+    }
+    walk(a,0,[])
+    return out.join('')
   }
   function group(a) {
     const {tests,ac,covered,count} = stats.get(a)
     const tags = ac.map(c=>`<span class="sc-tag ${covered.has(c.code)?'':'sc-gap'}" title="${safe(c.title)}">${safe(c.code)} · ${covered.has(c.code)?'已覆盖':'未覆盖'}</span>`).join('')
     const groups = groupsOf(a)
-    const filter = groups.length ? `<label class="sc-filter">分组<select data-filter="${safe(a.code)}">${option('','全部分组','')}${option('__none','未分组','')}${groups.map(g=>option(g.code,`${g.code} · ${g.title}`,'')).join('')}</select></label>` : ''
     return `<details class="sc-panel" data-ar="${safe(a.code)}" ${!target || owner(target)===a ? 'open' : ''}>
-      <summary>${safe(name(a))}<small>${tests.length} 用例 · AC ${count}/${ac.length}</small></summary>
-      <div class="sc-tools sc-actions">${tags || '<small>暂无验收条件</small>'}<span class="sc-fill"></span>${filter}${button('map','树中定位',a,'tree','',!irOf(a) && scope?.type!=='project')}${button('docs','需求文档',a,'doc')}${button('newgroup','新增分组',a,'folder','',readonly)}${create(a)}</div>
-      ${tests.length ? `<div class="sc-scroll" tabindex="0" role="region" aria-label="${safe(a.code)} 用例"><table><thead><tr><th>用例 / 标题</th><th>分组</th><th>模块</th><th>覆盖 AC</th><th>执行记录</th><th>操作</th></tr></thead><tbody>${tests.map(row).join('')}</tbody></table></div>` : empty('尚未添加用例')}
+      <summary>${safe(name(a))}<small>${tests.length} 用例${groups.length ? ` · ${groups.length} 分组` : ''} · AC ${count}/${ac.length}</small></summary>
+      <div class="sc-tools sc-actions">${tags || '<small>暂无验收条件</small>'}<span class="sc-fill"></span>${button('map','树中定位',a,'tree','',!irOf(a) && scope?.type!=='project')}${button('docs','需求文档',a,'doc')}${button('newgroup','新增分组',a,'folder','',readonly)}${create(a)}</div>
+      ${tests.length || groups.length ? `<div class="sc-scroll" tabindex="0" role="region" aria-label="${safe(a.code)} 用例"><table><thead><tr><th>用例 / 标题</th><th>分组</th><th>模块</th><th>覆盖 AC</th><th>执行记录</th><th>操作</th></tr></thead><tbody>${tableRows(a)}</tbody></table></div>` : empty('尚未添加用例')}
     </details>`
   }
+  function applyFold(table) {
+    let hidden = false, open = false
+    for (const tr of table.tBodies[0].rows) {
+      if (tr.classList.contains('sc-run')) { tr.hidden = hidden || !open; continue }
+      if (tr.dataset.anc !== undefined) hidden = (tr.dataset.anc ? tr.dataset.anc.split(' ') : []).some(c=>folded.has(c))
+      else hidden = false
+      tr.hidden = hidden
+      open = tr.querySelector('[data-action=history]')?.getAttribute('aria-expanded') === 'true'
+    }
+  }
 
+  const rollupText = g => { const r = rollup(g); return `${r.groups} 子分组 · ${r.cases} 用例` }
   function buildLi(x,kids) {
     const isAR = x.type === 'ar', test = x.type === 'case', isGroup = x.type === 'group'
     const li = document.createElement('li')
     const open = !folded.has(x.code)
     const toggle = kids ? button('toggle','',x,open?'minus':'add','sc-toggle',false,`aria-expanded="${open}" aria-label="切换 ${safe(x.code)} 下级"`) : ''
     const count = test ? files(x).length : 0
-    const info = isAR ? `${stats.get(x).tests.length} 用例` : isGroup ? `${below(x).filter(c=>c.type==='case').length} 用例` : test ? `${history(x).length} 次执行${count ? ` · ${count} 附件` : ''}` : `${kids} 下级`
-    const label = test ? '查看用例详情' : isGroup ? '查看分组，双击重命名' : '查看需求摘要，双击展开或折叠'
+    const info = isAR ? `${stats.get(x).tests.length} 用例` : isGroup ? rollupText(x) : test ? `${history(x).length} 次执行${count ? ` · ${count} 附件` : ''}` : `${kids} 下级`
+    const label = test ? '查看用例详情，可拖动到分组' : isGroup ? '查看分组，双击重命名，可拖动到其他分组' : '查看需求摘要，双击展开或折叠'
     const quick = readonly ? '' : isAR
       ? button('new','',x,'add','sc-quick',false,'aria-label="新建用例" title="新建用例"') + button('newgroup','',x,'folder','sc-quick sc-quick2',false,'aria-label="新增分组" title="新增分组"')
-      : isGroup ? button('newin','',x,'add','sc-quick',false,'aria-label="在此分组新建用例" title="在此分组新建用例"') : ''
-    li.innerHTML = `<div class="sc-node" data-kind="${x.type}" data-owner="${safe(isAR ? x.code : x.parent)}"><button type="button" class="sc-title" data-action="node" data-code="${safe(x.code)}" title="${safe(name(x))} · ${label}" ${test && !readonly ? `draggable="true" data-drag="${safe(x.code)}"` : ''}>
+      : isGroup ? `<span class="sc-ops">${button('newsub','',x,'folder','sc-op',false,'aria-label="新建子分组" title="新建子分组"')}${button('newin','',x,'add','sc-op',false,'aria-label="在此分组新建用例" title="在此分组新建用例"')}${moreBtn(x,'sc-op')}</span>`
+      : test ? `<span class="sc-ops">${moreBtn(x,'sc-op')}</span>` : ''
+    li.innerHTML = `<div class="sc-node" data-kind="${x.type}" data-owner="${safe(isAR ? x.code : x.parent)}"><button type="button" class="sc-title" data-action="node" data-code="${safe(x.code)}" title="${safe(name(x))} · ${label}" ${(test || isGroup) && !readonly ? `draggable="true" data-drag="${safe(x.code)}"` : ''}>
       <small><b>${types[x.type]}</b>${safe(x.code)}</small><strong>${safe(x.title || '未命名')}</strong><small>${info}${warn(x)}</small></button>
       ${quick}${toggle}</div>`
     return li
@@ -190,7 +274,7 @@ export function render(el,ctx) {
     for (const a of visible) { linked.add(index.get(a.parent)); linked.add(irOf(a)) }
     const branches = x => {
       if (x.type === 'project') return [...irs.filter(ir=>linked.has(ir)),...unmatched]
-      return below(x).filter(c=>c.type !== 'run' && (scope.type !== 'project' || c.type === 'case' || linked.has(c) || (c.type === 'group' && (c.code === selCode || below(c).some(k=>k.type === 'case')))))
+      return below(x).filter(c=>c.type !== 'run' && (scope.type !== 'project' || c.type === 'case' || c.type === 'group' || linked.has(c)))
     }
     const canvas = document.createElement('div')
     canvas.className = 'sc-canvas'
@@ -265,6 +349,8 @@ export function render(el,ctx) {
       area.innerHTML = visible.map(group).join('') || empty(scope?'当前范围暂无 AR 需求，请切换范围':'请先创建 AR 需求')
       for (const d of area.querySelectorAll('[data-ar]')) locations.set(d.dataset.ar,d.querySelector('summary'))
       for (const tr of area.querySelectorAll('[data-case]')) locations.set(tr.dataset.case,tr.querySelector('.sc-link'))
+      for (const tr of area.querySelectorAll('[data-gcode]')) locations.set(tr.dataset.gcode,tr.querySelector('.sc-gname'))
+      for (const tb of area.querySelectorAll('table')) applyFold(tb)
       if (opened) for (const d of area.querySelectorAll('details[data-ar]')) if (opened.has(d.dataset.ar)) d.open = opened.get(d.dataset.ar)
     }
     if (keep) {
@@ -296,7 +382,7 @@ export function render(el,ctx) {
       <span class="sc-tag sc-cov">${cover(m)}</span><span class="sc-fill"></span>
       <div class="sc-switch" role="group" aria-label="用例视图">${mode('table','表格',!tree)}${mode('tree','思维导图',tree)}</div></header>
       <div class="sc-tools sc-bar"><label>${tree?'根节点':'范围'}<select ${tree && !irs.length && !projects.length?'disabled':''}>${selectedLabel}${tree?'':option('','全部 AR',scope?.code || '')}${options('IR',irs)}${options('项目',projects)}</select></label>
-      <span class="sc-fill"></span>${readonly?'':button('tbgroup','加分组',null,'folder','',false,'title="在选中的需求下新建分组"')+button('tbcase','加用例',null,'add','sc-primary',false,'title="在选中的分组或需求下新建用例"')}${button('expand','全部展开',null,'expand')}${button('fold','全部折叠',null,'fold')}</div>
+      <span class="sc-fill"></span>${readonly?'':button('tbgroup','加分组',null,'folder','',false,'title="在选中的需求或分组下新建分组"')+button('tbcase','加用例',null,'add','sc-primary',false,'title="在选中的分组或需求下新建用例"')}${button('expand','全部展开',null,'expand')}${button('fold','全部折叠',null,'fold')}</div>
       ${skipped || invalid.size ? `<div class="sc-warning" role="status">${skipped?`${skipped} 条编号或归属异常，部分层级无法显示。`:''}${invalid.size?`${invalid.size} 条上级用例异常，已平铺至所属 AR。`:''}</div>` : ''}
       <div class="sc-wrap"><div class="sc-content"></div><aside class="sc-side" hidden aria-label="详情侧边栏"></aside></div>`
     const picker = root.querySelector('.sc-bar select')
@@ -310,12 +396,13 @@ export function render(el,ctx) {
   }
 
   function toggle(btn,open) {
-    const children = btn.closest('li').lastElementChild
-    children.hidden = !open
     btn.setAttribute('aria-expanded',String(open))
     btn.innerHTML = icon(open?'minus':'add')
     if (open) folded.delete(btn.dataset.code)
     else folded.add(btn.dataset.code)
+    const tr = btn.closest('tr')
+    if (tr) applyFold(tr.closest('table'))
+    else btn.closest('li').lastElementChild.hidden = !open
   }
   root.addEventListener('keydown',e=>{
     const node = e.target.closest('.sc-title')
@@ -341,53 +428,112 @@ export function render(el,ctx) {
     next?.focus()
   })
 
-  // drag & drop: move case onto group / ar / sibling case nodes
-  let dragCode = null, dragTest = null, overNode = null
-  const clearOver = () => { overNode?.classList.remove('sc-over'); overNode = null }
-  const dropTarget = node => {
-    const kind = node?.dataset.kind
-    if (!dragTest || !['group','ar','case'].includes(kind) || node.dataset.owner !== dragTest.parent) return null
-    const code = node.querySelector('.sc-title')?.dataset.code
-    if (code === dragCode) return null
-    const group = kind === 'group' ? code : kind === 'case' ? index.get(code)?.group || '' : ''
-    return {group}
+  // drag & drop: 用例/分组可拖到任意层级分组、AR 根（含"取消嵌套"浮层）上
+  let drag = null, overEl = null, overState = '', hoverTimer = 0, hoverCode = '', bar = null
+  const dragItem = () => drag && index.get(drag.code)
+  const currentUp = x => x.type === 'group' ? gUp.get(x)?.code || '' : groupOf(x)?.code || ''
+  const hintText = {group:'拖到另一个分组上即成为其子分组；拖到「取消嵌套」或 AR 节点变回顶层', case:'拖到任意分组上即移入该分组'}
+  function setHint(text,deny=false) {
+    const el = bar?.querySelector('.sc-hint')
+    if (!el || (el.textContent === text && !!el.dataset.deny === deny)) return
+    el.textContent = text
+    if (deny) el.dataset.deny = '1'; else delete el.dataset.deny
+  }
+  function dropCell(t) {
+    if (!(t instanceof Element)) return null
+    const hit = t.closest('.sc-rootzone, tr[data-case], tr[data-gcode], tr[data-ungrouped], details[data-ar] > summary, details[data-ar] > .sc-actions, li')
+    if (!hit) return null
+    if (hit.matches('.sc-rootzone,tr[data-ungrouped]')) return {el:hit, ar:hit.dataset.ar, group:'', label:'AR 顶层'}
+    if (hit.matches('tr[data-case]')) { const c = index.get(hit.dataset.case); return c && {el:hit, ar:c.parent, group:groupOf(c)?.code || '', label:'该用例所在分组'} }
+    if (hit.matches('tr[data-gcode]')) { const g = index.get(hit.dataset.gcode); return g && {el:hit, ar:g.parent, group:g.code, label:`分组「${g.title}」`, hover:g.code} }
+    if (hit.matches('summary,.sc-actions')) return {el:hit, ar:hit.parentElement.dataset.ar, group:'', label:'AR 顶层'}
+    if (t.tagName === 'UL') return null
+    const node = hit.firstElementChild
+    if (!node?.classList.contains('sc-node')) return null
+    const x = index.get(node.querySelector('.sc-title')?.dataset.code)
+    if (x?.type === 'ar') return {el:node, ar:x.code, group:'', label:'AR 顶层'}
+    if (x?.type === 'group') return {el:node, ar:x.parent, group:x.code, label:`分组「${x.title}」`, hover:x.code}
+    if (x?.type === 'case') return {el:node, ar:x.parent, group:groupOf(x)?.code || '', label:'该用例所在分组'}
+    return null
+  }
+  function resolveDrop(t) {
+    const item = dragItem(), d = dropCell(t)
+    if (!item || !d || d.ar !== item.parent) return null
+    if (item.type === 'group' && d.group && (d.group === item.code || isUnder(d.group,item.code))) return {...d,state:'deny',reason:'不能把分组移入自身或其后代'}
+    if (currentUp(item) === d.group && (item.group || '') === d.group) return {...d,state:'same'}
+    return {...d,state:'ok'}
+  }
+  function clearMark() {
+    overEl?.classList.remove('sc-over','sc-deny')
+    overEl = null
+    overState = ''
+  }
+  function clearHover() { clearTimeout(hoverTimer); hoverTimer = 0; hoverCode = '' }
+  function endDrag() {
+    drag = null
+    clearMark()
+    clearHover()
+    root.classList.remove('sc-dragging')
+    if (bar) { try { bar.hidePopover() } catch {} bar.remove(); bar = null }
   }
   root.addEventListener('dragstart',e=>{
-    const node = e.target.closest('[data-drag]')
-    if (!node || readonly) { dragCode = dragTest = null; return }
-    dragCode = node.dataset.drag
-    dragTest = index.get(dragCode)
-    if (dragTest?.type !== 'case') { dragCode = dragTest = null; return }
+    const node = e.target instanceof Element && e.target.closest('[data-drag]')
+    const x = node && !readonly ? index.get(node.dataset.drag) : null
+    if (!x || !['case','group'].includes(x.type)) { drag = null; return }
+    drag = {code:x.code}
     e.dataTransfer.effectAllowed = 'move'
-    e.dataTransfer.setData('text/plain',dragCode)
+    e.dataTransfer.setData('text/plain',x.code)
+    setTimeout(()=>{
+      if (!drag || drag.code !== x.code) return
+      root.classList.add('sc-dragging')
+      bar = document.createElement('div')
+      bar.className = 'sc-dragbar'
+      bar.setAttribute('popover','manual')
+      const nested = currentUp(x) !== ''
+      bar.innerHTML = `<div class="sc-hint" role="status"></div>${nested ? `<div class="sc-rootzone" data-ar="${safe(x.parent)}">取消嵌套 · 移到 AR 顶层</div>` : ''}`
+      root.append(bar)
+      try { bar.showPopover() } catch {}
+      setHint(hintText[x.type])
+    },0)
   })
-  root.addEventListener('dragend',()=>{
-    dragCode = dragTest = null
-    clearOver()
-  })
+  root.addEventListener('dragend',endDrag)
   root.addEventListener('dragover',e=>{
-    if (!dragCode) return
-    const node = e.target.closest('.sc-node')
-    if (node !== overNode) {
-      clearOver()
-      if (node && dropTarget(node)) { overNode = node; node.classList.add('sc-over') }
+    if (!drag) return
+    const d = resolveDrop(e.target)
+    const shown = d && d.state !== 'same' ? d : null
+    if (shown?.el !== overEl || (shown?.state || '') !== overState) {
+      clearMark()
+      if (shown) { overEl = shown.el; overState = shown.state; overEl.classList.add(shown.state === 'deny' ? 'sc-deny' : 'sc-over') }
     }
-    if (!overNode) return
+    const item = dragItem()
+    if (!shown) setHint(hintText[item?.type] || '')
+    else if (shown.state === 'deny') setHint(shown.reason,true)
+    else setHint(`松开鼠标：移入${shown.label}`)
+    const hover = d?.hover || ''
+    if (hover !== hoverCode) {
+      clearHover()
+      hoverCode = hover
+      if (hover && folded.has(hover)) hoverTimer = setTimeout(()=>{
+        const b = root.querySelector(`.sc-toggle[data-code="${CSS.escape(hover)}"]`)
+        if (b && drag) toggle(b,true)
+      },600)
+    }
+    if (!shown) { e.dataTransfer.dropEffect = 'none'; return }
     e.preventDefault()
-    e.dataTransfer.dropEffect = 'move'
+    e.dataTransfer.dropEffect = shown.state === 'ok' ? 'move' : 'none'
   })
   root.addEventListener('dragleave',e=>{
-    if (overNode && !overNode.contains(e.relatedTarget)) clearOver()
+    // 目标切换由 dragover 重新计算；仅在指针离开整个用例页时清除高亮
+    const r = root.getBoundingClientRect()
+    if (e.clientX <= r.left || e.clientX >= r.right || e.clientY <= r.top || e.clientY >= r.bottom) { clearMark(); clearHover() }
   })
   root.addEventListener('drop',e=>{
-    const node = e.target.closest('.sc-node')
-    const hit = dragCode && !readonly && node ? dropTarget(node) : null
-    const code = dragCode
-    clearOver()
-    dragCode = dragTest = null
-    if (!hit) return
+    if (!drag) return
+    const d = resolveDrop(e.target), code = drag.code
+    endDrag()
+    if (!d || d.state !== 'ok' || readonly) return
     e.preventDefault()
-    try { moveToGroup(index.get(code),hit.group) }
+    try { moveItem(index.get(code),d.group) }
     catch (err) { feedback(err) }
   })
 
@@ -432,85 +578,36 @@ export function render(el,ctx) {
     if (panel.code && !index.get(panel.code)) { panel = null; panelMemory = {root:s.root,branch:s.branch,panel:null} }
     paintSide()
   }
-  function patchRow(code) {
-    const tr = root.querySelector(`tr[data-case="${CSS.escape(code)}"]`), t = index.get(code)
-    if (!tr || !t) return
-    const g = groupOf(t)
-    tr.dataset.group = g?.code || ''
-    tr.children[1].textContent = g ? `${g.code} ${g.title}` : '—'
+  function unfoldTo(item) {
+    const g = item.type === 'group' ? gUp.get(item) : groupOf(item)
+    for (let x = g; x; x = gUp.get(x)) folded.delete(x.code)
+    if (item.type === 'group') folded.delete(item.code)
+    for (let x = item, n = 0; x && n < 50; x = index.get(x.parent), n++) folded.delete(x.code)
+    for (let x = index.get(item.parentCase), n = 0; x && n < 50; x = index.get(x.parentCase), n++) folded.delete(x.code)
   }
-  function moveToGroup(test,groupCode) {
-    const code = test.code
-    const oldGroup = index.get(code)?.group || ''
-    if (oldGroup === groupCode) return
-    patchLocal(code,{group:groupCode})
+  function moveItem(x,to,focus=false) {
+    if (!x || readonly) return
+    to = to || ''
+    if (to) {
+      const g = index.get(to)
+      if (g?.type !== 'group' || g.parent !== x.parent) throw Error('目标分组不存在或不在同一 AR 下')
+      if (x.type === 'group' && (to === x.code || isUnder(to,x.code))) throw Error('不能把分组移入自身或其后代')
+    }
+    const code = x.code
+    if ((index.get(code)?.group || '') === to) return
+    patchLocal(code,{group:to})
     reindex()
+    const moved = index.get(code)
+    if (to) for (let g = index.get(to); g; g = gUp.get(g)) folded.delete(g.code)
     selCode = code
-    if (tree) { if (!moveNode(code,oldGroup)) fillBody(true); reveal(code) } else patchRow(code)
+    fillBody(true)
+    refreshHead()
     mark(code)
+    reveal(code)
     refreshSide()
-    commit(()=>{ const id = idOf(code); return id && {op:'upsert',item:{id,type:'case',group:groupCode}} })
-  }
-  const hostOf = t => t.parentCase && !invalid.has(t) && index.get(t.parentCase) ? t.parentCase : groupOf(t)?.code || t.parent
-  function refreshInfo(c) {
-    const x = index.get(c), el = locations.get(c)?.querySelector('small:last-child')
-    if (!el) return
-    if (x?.type === 'group') el.textContent = `${below(x).filter(k=>k.type === 'case').length} 用例`
-    else if (x?.type === 'ar') el.textContent = `${stats.get(x).tests.length} 用例`
-  }
-  function place(li,code,hostCode) {
-    const hostLi = locations.get(hostCode)?.closest('li')
-    if (!hostLi) return false
-    let ul = hostLi.lastElementChild
-    if (ul.tagName !== 'UL') {
-      ul = document.createElement('ul')
-      hostLi.append(ul)
-      hostLi.firstElementChild.insertAdjacentHTML('beforeend',button('toggle','',index.get(hostCode),'minus','sc-toggle',false,`aria-expanded="true" aria-label="切换 ${safe(hostCode)} 下级"`))
-    }
-    const order = new Map(s.items.map((x,i)=>[x.code,i])), at = order.get(code)
-    ul.insertBefore(li,[...ul.children].find(c=>order.get(c.querySelector('.sc-title')?.dataset.code) > at) || null)
-    return true
-  }
-  function moveNode(code,oldGroup) {
-    const t = index.get(code), title = locations.get(code), li = title?.closest('li')
-    if (!t || !li) return false
-    const hostCode = hostOf(t), oldUl = li.parentElement, oldLi = oldUl.closest('li')
-    if (!oldLi) return false
-    if (hostCode !== oldLi.firstElementChild.querySelector('.sc-title').dataset.code) {
-      if (!place(li,code,hostCode)) return false
-      if (!oldUl.children.length) {
-        oldUl.remove()
-        oldLi.firstElementChild.querySelector('.sc-toggle')?.remove()
-      }
-    }
-    refreshInfo(oldGroup)
-    refreshInfo(hostCode)
-    return true
-  }
-  function addRow(x) {
-    const panelEl = [...root.querySelectorAll('details[data-ar]')].find(d=>d.dataset.ar === x.parent), body = panelEl?.querySelector('tbody')
-    if (!body) return false
-    const order = new Map(s.items.map((k,i)=>[k.code,i])), at = order.get(x.code)
-    const next = [...body.querySelectorAll('tr[data-case]')].find(r=>order.get(r.dataset.case) > at)
-    const tpl = document.createElement('template')
-    tpl.innerHTML = row(x)
-    const tr = tpl.content.firstElementChild
-    body.insertBefore(tr,next || null)
-    locations.set(x.code,tr.querySelector('.sc-link'))
-    const ar = index.get(x.parent), st = stats.get(ar)
-    panelEl.querySelector('summary small').textContent = `${st.tests.length} 用例 · AC ${st.count}/${st.ac.length}`
-    return true
-  }
-  function addNode(code) {
-    const x = index.get(code)
-    if (x && !tree && x.type === 'case') return addRow(x)
-    if (!x || !tree) return false
-    const hostCode = x.type === 'group' ? x.parent : hostOf(x), li = buildLi(x,0)
-    if (!place(li,code,hostCode)) return false
-    locations.set(code,li.querySelector('.sc-title'))
-    refreshInfo(hostCode)
-    refreshInfo(x.parent)
-    return true
+    if (focus) locations.get(code)?.focus({preventScroll:true})
+    const type = moved?.type || x.type
+    commit(()=>{ const id = idOf(code); return id && {op:'upsert',item:{id,type,group:to}} })
   }
   function nextCaseCode() {
     let max = 0, width = 3
@@ -533,19 +630,20 @@ export function render(el,ctx) {
   function showNew(item,a) {
     target = item.type === 'case' ? index.get(item.code) : a
     selCode = item.code
-    for (let x = item; x; x = index.get(x.parent)) folded.delete(x.code)
-    if (!addNode(item.code)) fillBody(true)
+    unfoldTo(item)
+    fillBody(true)
     mark(item.code)
     refreshHead()
     reveal(item.code)
   }
-  function addGroup(a) {
+  function addGroup(a,up='') {
     if (readonly || !a) return
+    if (up && groupsOf(a).every(g=>g.code !== up)) up = ''
     const code = nextGroupCode(), title = nextGroupTitle(a)
-    s.items = sortItems([...s.items,{...blank(),id:`tmp-${code}`,type:'group',code,title,parent:a.code,group:'',path:`${dirOf(a)}/cases/groups/${code}.json`}])
+    s.items = sortItems([...s.items,{...blank(),id:`tmp-${code}`,type:'group',code,title,parent:a.code,group:up,path:`${dirOf(a)}/cases/groups/${code}.json`}])
     reindex()
     showNew(index.get(code),a)
-    commit(()=>({op:'upsert',item:{type:'group',code,title,parent:a.code}}))
+    commit(()=>({op:'upsert',item:{type:'group',code,title,parent:a.code,...(up ? {group:up} : {})}}))
     if (tree) startRename(code)
     else setPanel({kind:'group',code})
   }
@@ -601,7 +699,8 @@ export function render(el,ctx) {
   function removeLocal(x) {
     const gone = new Set([x.code])
     if (x.type === 'case') for (const r of history(x)) gone.add(r.code)
-    s.items = s.items.filter(i=>!gone.has(i.code)).map(i=>x.type === 'group' && i.type === 'case' && i.parent === x.parent && i.group === x.code ? {...i,group:''} : i)
+    const up = x.type === 'group' ? gUp.get(x)?.code || '' : ''
+    s.items = s.items.filter(i=>!gone.has(i.code)).map(i=>x.type === 'group' && (i.type === 'case' || i.type === 'group') && i.parent === x.parent && i.group === x.code ? {...i,group:up} : i)
   }
   function pick() {
     const x = index.get(selCode)
@@ -612,42 +711,69 @@ export function render(el,ctx) {
     return visible.length === 1 ? {a:visible[0],g:''} : null
   }
 
-  let menu
-  const closeMenu = () => { menu?.remove(); menu = null }
+  let menu, menuAt = {x:120,y:120}
+  const closeMenu = () => { try { menu?.hidePopover() } catch {} menu?.remove(); menu = null }
   const outside = e => {
     if (!root.isConnected) { window.removeEventListener('pointerdown',outside,true); return }
     if (menu && !menu.contains(e.target)) closeMenu()
   }
   window.addEventListener('pointerdown',outside,true)
   root.addEventListener('keydown',e=>{ if (e.key === 'Escape' && menu) { closeMenu(); e.stopPropagation() } })
-  root.addEventListener('contextmenu',e=>{
-    const node = e.target.closest('.sc-node')
-    const x = index.get(node?.querySelector('.sc-title')?.dataset.code)
-    if (!x) return
-    e.preventDefault()
+  function showMenu(html,at,label) {
     closeMenu()
+    menuAt = at
+    menu = document.createElement('div')
+    menu.className = 'sc-menu'
+    menu.setAttribute('role','menu')
+    menu.setAttribute('aria-label',label)
+    menu.setAttribute('popover','manual')
+    menu.innerHTML = html
+    root.append(menu)
+    try { menu.showPopover() } catch {}
+    const box = menu.getBoundingClientRect()
+    menu.style.left = Math.max(4,Math.min(at.x,innerWidth - box.width - 4)) + 'px'
+    menu.style.top = Math.max(4,Math.min(at.y,innerHeight - box.height - 4)) + 'px'
+    menu.querySelector('button:enabled')?.focus()
+  }
+  function openMenu(x,at) {
     const need = ['project','ir','sr','ar'].includes(x.type)
     const items = [
       need && button('enter',x.type === 'project' ? '进入项目' : '进入需求',x,'doc'),
       !readonly && x.type === 'ar' && button('newgroup','加分组',x,'folder'),
       !readonly && x.type === 'ar' && button('new','加用例',x,'add'),
       x.type === 'ar' && button('docs','需求文档',x,'doc'),
+      !readonly && x.type === 'group' && button('newsub','新建子分组',x,'folder'),
+      !readonly && x.type === 'group' && button('newin','新建用例',x,'add'),
       !readonly && x.type === 'group' && button('rename','重命名',x,'edit'),
-      !readonly && x.type === 'group' && button('newin','加用例',x,'add'),
+      !readonly && ['group','case'].includes(x.type) && button('moveto','移动到…',x,'folder'),
       !readonly && x.type === 'group' && button('delgroup','删除分组',x,'trash','sc-danger'),
       x.type === 'case' && button('show','查看详情',x,'doc'),
       !readonly && x.type === 'case' && button('delcase','删除用例',x,'trash','sc-danger')
     ].filter(Boolean)
-    if (!items.length) return
-    menu = document.createElement('div')
-    menu.className = 'sc-menu'
-    menu.setAttribute('role','menu')
-    menu.innerHTML = items.join('')
-    root.append(menu)
-    const box = menu.getBoundingClientRect()
-    menu.style.left = Math.max(4,Math.min(e.clientX,innerWidth - box.width - 4)) + 'px'
-    menu.style.top = Math.max(4,Math.min(e.clientY,innerHeight - box.height - 4)) + 'px'
-    menu.querySelector('button')?.focus()
+    if (items.length) showMenu(items.join(''),at,`${name(x)} 操作`)
+  }
+  // 分组树选择器：缩进显示层级，点选即移动；分组不能选自身或后代
+  function openPicker(x,at) {
+    const a = index.get(x.parent)
+    if (!a) return
+    const now = currentUp(x)
+    const bad = g => x.type === 'group' && (g.code === x.code || isUnder(g.code,x.code))
+    const rows = [{g:null,depth:0},...groupTree(a)].map(({g,depth})=>{
+      const code = g?.code || '', here = code === now, off = here || (g && bad(g))
+      const label = g ? `${g.code} · ${g.title || '未命名'}` : '（AR 顶层）'
+      const tip = here ? '当前位置' : g && bad(g) ? '不能移入自身或其后代' : '移动到此处'
+      return button('movehere',label,x,'folder',`sc-pick${here?' sc-here':''}`,off,`data-to="${safe(code)}" style="--d:${depth}" title="${tip}" role="menuitem"`)
+    })
+    showMenu(`<div class="sc-pickhead">移动「${safe(x.title || x.code)}」到…</div>${rows.join('')}`,at,'选择目标分组')
+    menu.classList.add('sc-picker')
+  }
+  const anchorOf = btn => { const r = btn.getBoundingClientRect(); return {x:r.left,y:r.bottom + 2} }
+  root.addEventListener('contextmenu',e=>{
+    const node = e.target.closest('.sc-node,tr[data-case],tr[data-gcode]')
+    const x = index.get(node?.dataset.case || node?.dataset.gcode || node?.querySelector('.sc-title')?.dataset.code)
+    if (!x) return
+    e.preventDefault()
+    openMenu(x,{x:e.clientX,y:e.clientY})
   })
   root.addEventListener('dblclick',e=>{
     const title = e.target.closest('.sc-title')
@@ -794,9 +920,8 @@ export function render(el,ctx) {
     }
     const parents = tests.filter(x=>!excluded.has(x) && !invalid.has(x))
     const choices = option('','无（直接归属 AR）',parentCase)+parents.map(x=>option(x.code,name(x),parentCase)).join('')
-    const groups = groupsOf(a)
     const gv = t.group ?? presetGroup ?? ''
-    const groupChoices = option('','未分组',gv)+groups.map(g=>option(g.code,`${g.code} · ${g.title}`,gv)).join('')
+    const groupChoices = option('','未分组',gv)+gOptions(a,gv)
     const checks = ac.map(c=>`<label class="sc-check"><input type="checkbox" name="acIds" value="${safe(c.code)}" ${list(t.acIds).includes(c.code)?'checked':''}>${safe(name(c))}</label>`).join('')
     return {parents,html:
       field('标题','title',t.title,0,true)+
@@ -828,7 +953,7 @@ export function render(el,ctx) {
   async function removeItem(x) {
     const runs = x.type === 'case' ? history(x).length : 0
     const msg = x.type === 'group'
-      ? `确定删除分组「${name(x)}」？组内用例将移回未分组。`
+      ? `确定删除分组「${name(x)}」？其下子分组与用例将上移一层。`
       : `确定删除用例「${name(x)}」？附件将一并删除，且不可撤销。${runs ? `\n注意：该用例有 ${runs} 条执行记录。` : ''}`
     if (x.type === 'case' && below(x).some(c=>c.type === 'case')) throw Error('该用例有下级用例，请先删除或调整下级用例')
     if (!window.confirm(msg)) return
@@ -893,16 +1018,15 @@ export function render(el,ctx) {
       if (!t || t.type !== 'case') { side.hidden = true; side.innerHTML=''; wireSideGrip(side); return }
       const g = groupOf(t)
       const a = owner(t)
-      const groups = groupsOf(a)
       const runs = history(t)
-      const moveSelect = readonly ? '' : `<label class="sc-move">移动分组<select data-move="${safe(t.code)}">${option('','未分组',t.group || '')}${groups.map(x=>option(x.code,`${x.code} · ${x.title}`,t.group || '')).join('')}</select></label>`
+      const moveSelect = readonly ? '' : `<label class="sc-move">移动分组<select data-move="${safe(t.code)}">${option('','未分组',g?.code || '')}${gOptions(a,g?.code || '')}</select></label>${button('moveto','移动到…',t,'folder','sc-moveto')}`
       const runRows = runs.length ? `<table class="sc-runs"><thead><tr><th>执行</th><th>结果</th><th>证据</th></tr></thead><tbody>${runs.map(r=>
         `<tr><td>${safe(name(r))}</td><td><span class="sc-tag" data-result="${safe(r.result)}">${safe(results[r.result] || r.result)}</span></td><td class="sc-proof">${safe(r.evidence || '—')}</td></tr>`).join('')}</tbody></table>` : '<small>暂无执行记录</small>'
       side.innerHTML = `<header class="sc-tools"><h2>${safe(name(t))}</h2><span class="sc-fill"></span>${closeBtn}</header>
         <div class="sc-body">
           <div class="sc-tools"><span class="sc-tag">${safe(t.status || '无状态')}</span><span class="sc-tag">${safe(t.module || '未设模块')}</span>${warn(t)}</div>
           ${text('所属 AR',name(a))}
-          <section><h3>分组</h3><pre>${safe(g ? `${g.code} · ${g.title}` : '未分组')}</pre>${moveSelect}</section>
+          <section><h3>分组</h3><pre>${safe(g ? gpath(g) : '未分组')}</pre>${moveSelect}</section>
           ${text('上级用例',t.parentCase || '无')}
           ${text('操作步骤',t.steps)}
           ${text('预期结果',t.expected)}
@@ -921,7 +1045,7 @@ export function render(el,ctx) {
         </div>`
       const move = side.querySelector('[data-move]')
       if (move) move.onchange = () => {
-        try { moveToGroup(t,move.value) }
+        try { moveItem(t,move.value) }
         catch (err) { feedback(err) }
       }
       wireSideGrip(side)
@@ -940,7 +1064,7 @@ export function render(el,ctx) {
           <div class="sc-tools"><span class="sc-tag">${types[x.type]}</span>${x.status ? `<span class="sc-tag">${safe(x.status)}</span>` : ''}${isAR ? `<span class="sc-tag">${st.tests.length} 用例</span><span class="sc-tag">${gs.length} 分组</span><span class="sc-tag">AC ${st.count}/${st.ac.length}</span>` : `<span class="sc-tag">${kids.length} 下级</span>`}</div>
           ${isAR ? text('需求摘要',doc.length > 360 ? doc.slice(0,360) + '…' : doc) : ''}
           ${isAR ? `<section><h3>验收条件</h3>${tags || '<small>暂无验收条件</small>'}</section>` : ''}
-          ${isAR && gs.length ? `<section><h3>分组</h3>${gs.map(g=>`<div class="sc-file">${icon('folder')}<span>${safe(name(g))}</span><small>${below(g).filter(c=>c.type === 'case').length} 用例</small></div>`).join('')}</section>` : ''}
+          ${isAR && gs.length ? `<section><h3>分组</h3>${groupTree(x).map(({g,depth})=>`<div class="sc-file" style="padding-left:${depth*16}px">${icon('folder')}<span>${safe(name(g))}</span><small>${rollupText(g)}</small></div>`).join('')}</section>` : ''}
           <div class="sc-tools sc-side-actions">
             ${button('enter',x.type === 'project' ? '进入项目' : '进入需求',x,'doc','sc-primary')}
             ${isAR ? button('newgroup','加分组',x,'folder','',readonly) + button('new','加用例',x,'add','',readonly) + button('docs','需求文档',x,'doc') + button('locate','定位表格',x,'table') : ''}
@@ -970,19 +1094,23 @@ export function render(el,ctx) {
       const g = index.get(panel.code)
       const a = index.get(g?.parent)
       if (!a || !g) { side.hidden = true; side.innerHTML=''; wireSideGrip(side); return }
-      const members = below(g).filter(x=>x.type === 'case')
+      const members = casesIn(g), subs = subgroups(g)
+      const upNow = gUp.get(g)?.code || ''
       side.innerHTML = `<form><header class="sc-tools"><h2>${safe(`分组 · ${name(g)}`)}</h2><span class="sc-fill"></span>${closeBtn}</header>
         <div class="sc-body">
           ${field('分组名称','title',g.title,0,true)}
+          ${readonly ? '' : `<label>上级分组<select name="group">${option('','（AR 顶层）',upNow)}${gOptions(a,upNow,g)}</select></label>`}
+          <section><h3>子分组（${subs.length}）</h3>${subs.length ? subs.map(x=>`<div class="sc-file">${icon('folder')}<span>${safe(name(x))}</span><small>${rollupText(x)}</small></div>`).join('') : '<small>暂无子分组</small>'}</section>
           <section><h3>组内用例（${members.length}）</h3>${members.length ? members.map(x=>`<div class="sc-file">${icon('doc')}<span>${safe(name(x))}</span></div>`).join('') : '<small>暂无用例，可拖动用例到分组节点或在用例详情中选择分组</small>'}</section>
         </div>
         <footer class="sc-tools"><div role="alert"></div>
-          ${readonly ? '' : button('newin','新建组内用例',g,'add') + button('delgroup','删除分组',g,'trash','sc-danger')}
+          ${readonly ? '' : button('newsub','新建子分组',g,'folder') + button('newin','新建组内用例',g,'add') + button('delgroup','删除分组',g,'trash','sc-danger')}
           <button type="submit" class="sc-primary">${icon('check')}保存</button></footer></form>`
       wireForm(side.querySelector('form'),async data=>{
         const title = (data.get('title') || '').trim()
         if (!title) throw Error('分组名称不能为空')
         renameGroup(g,title)
+        if (!readonly && data.has('group')) moveItem(g,data.get('group') || '')
       })
       wireSideGrip(side)
       return
@@ -1030,11 +1158,15 @@ export function render(el,ctx) {
       dialog?.close()
       if (action === 'new') return addCase(x)
       if (action === 'newin') return addCase(index.get(x.parent),x.code)
+      if (action === 'newsub') return addGroup(index.get(x.parent),x.code)
+      if (action === 'menu') return openMenu(x,anchorOf(btn))
+      if (action === 'moveto') return openPicker(x,btn.closest('.sc-menu') ? menuAt : anchorOf(btn))
+      if (action === 'movehere') return moveItem(x,btn.dataset.to,true)
       if (action === 'newgroup') return addGroup(x)
       if (action === 'tbgroup' || action === 'tbcase') {
         const at = pick()
         if (!at?.a) return ctx.toast('请先选择一个需求或分组')
-        return action === 'tbgroup' ? addGroup(at.a) : addCase(at.a,at.g)
+        return action === 'tbgroup' ? addGroup(at.a,at.g) : addCase(at.a,at.g)
       }
       if (action === 'rename') return startRename(x.code)
       if (action === 'delgroup' || action === 'delcase') return await removeItem(x)
@@ -1050,24 +1182,9 @@ export function render(el,ctx) {
       if (action === 'tree' || action === 'table') {
         if (tree === (action==='tree')) return
         tree = !tree
-        folded.clear()
         paint('mode')
       }
     } catch (err) { feedback(err) }
-  })
-  root.addEventListener('change',e=>{
-    const filter = e.target.closest('[data-filter]')
-    if (!filter) return
-    const panelEl = filter.closest('[data-ar]')
-    const v = filter.value
-    for (const tr of panelEl.querySelectorAll('tr[data-case]')) {
-      const match = !v || (v === '__none' ? !tr.dataset.group : tr.dataset.group === v)
-      tr.hidden = !match
-      if (!match) {
-        let next = tr.nextElementSibling
-        while (next?.classList.contains('sc-run')) { next.hidden = true; next = next.nextElementSibling }
-      }
-    }
   })
   paint()
 }

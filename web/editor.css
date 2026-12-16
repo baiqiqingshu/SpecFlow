@@ -1,0 +1,82 @@
+/* Markdown 编辑器与渲染样式（独立于 docs.css，可在文档中心与问题单页复用） */
+
+/* —— 工具栏 —— */
+.sd-ed .sd-format { display:flex; flex-wrap:wrap; align-items:center; gap:2px; padding:4px 9px; background:var(--fog,#f4f6fb); border-bottom:1px solid var(--line,#e3e8f4) }
+.sd-ed .sd-format button { display:inline-flex; align-items:center; justify-content:center; gap:4px; min-width:27px; min-height:27px; padding:2px 5px; border:1px solid transparent; border-radius:6px; background:transparent; color:var(--ink,#1e293b); font-size:12.5px; font-weight:600; line-height:1; cursor:pointer; white-space:nowrap }
+.sd-ed .sd-format button:hover { background:#fff; border-color:var(--line,#e3e8f4) }
+.sd-ed .sd-format button[aria-pressed=true] { background:var(--soft,#eaf1ff); color:var(--deep,#1e40af); border-color:#c9daff }
+.sd-ed .sd-format button svg { width:15px; height:15px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round }
+.sd-ed .sd-sep { align-self:center; width:1px; height:16px; margin:0 4px; background:var(--line,#e3e8f4) }
+.sd-ed .sd-tbl { display:inline-flex; gap:2px; padding-left:4px; margin-left:2px; border-left:1px solid var(--line,#e3e8f4) }
+.sd-ed .sd-tbl[hidden] { display:none }
+.sd-ed .sd-format button.sd-mode { margin-left:auto; padding-inline:8px; border-color:var(--line,#e3e8f4); background:var(--surface,#fff); font-weight:500 }
+
+/* —— 正文排版（编辑与只读共用） —— */
+.sd-md { overflow-wrap:anywhere }
+.sd-md :is(h1,h2,h3,h4,h5,h6) { margin:.7em 0 .25em; line-height:1.45; font-weight:650 }
+.sd-md h1 { font-size:20px } .sd-md h2 { font-size:17px } .sd-md h3 { font-size:15px } .sd-md :is(h4,h5,h6) { font-size:14px }
+.sd-md :is(p,div) { margin:0 }
+.sd-md > div { min-height:1.65em }
+.sd-md :is(ul,ol) { margin:0; padding-left:1.7em }
+.sd-md li::marker { color:var(--accent,#2563eb) }
+.sd-md li :is(ul,ol) { padding-left:1.5em }
+.sd-md a { color:var(--accent,#2563eb); text-underline-offset:3px }
+.sd-md :is(code,pre) { font-family:Consolas,'Cascadia Mono',monospace }
+.sd-md code { padding:1px 5px; border-radius:5px; background:var(--soft,#eaf1ff); color:var(--deep,#1e40af); font-size:.92em; white-space:pre-wrap }
+.sd-md pre { position:relative; margin:6px 0; padding:9px 12px; border:1px solid var(--line,#e3e8f4); border-radius:8px; background:var(--fog,#f4f6fb); font-size:12.5px; line-height:1.6; white-space:pre-wrap; tab-size:2 }
+.sd-md.sd-md pre code { padding:0; background:none; color:inherit; font-size:inherit; border-radius:0 }
+.sd-md pre code::after { content:'\200b' }
+.sd-md pre[data-lang]:not([data-lang=""])::before { content:attr(data-lang); position:absolute; top:3px; right:8px; color:var(--muted,#60708a); font:11px/1.4 system-ui,sans-serif; user-select:none; pointer-events:none }
+.sd-md blockquote { margin:4px 0; padding:4px 12px; border-left:3px solid #90b5ff; border-radius:0 6px 6px 0; background:var(--soft,#eaf1ff); color:#344f80 }
+.sd-md blockquote > div { min-height:1.65em }
+.sd-md hr { height:0; margin:10px 0; border:0; border-top:1px solid var(--line,#e3e8f4) }
+.sd-md del { color:var(--muted,#60708a) }
+.sd-md table { width:100%; margin:6px 0; border-collapse:collapse; font-size:13px; white-space:normal }
+.sd-md :is(th,td) { min-width:48px; padding:4px 9px; border:1px solid var(--line,#e3e8f4); text-align:left; vertical-align:top }
+.sd-md th { background:var(--fog,#f4f6fb); font-weight:650 }
+.sd-md .sd-raw { padding:0 6px; border-radius:4px; background:var(--fog,#f4f6fb); color:#4b5d7a; font:12.5px/1.65 Consolas,'Cascadia Mono',monospace; white-space:pre-wrap }
+.sd-md .sd-xlink { color:var(--accent,#2563eb); text-decoration:underline dotted; text-underline-offset:3px }
+
+/* 任务列表 */
+.sd-md li:has(> .sd-box) { list-style:none; margin-left:-1.35em }
+.sd-md li > .sd-box { width:14px; height:14px; margin:0 7px 0 0; vertical-align:-2px; cursor:pointer }
+.sd-md li:has(> .sd-box:checked) { color:var(--muted,#60708a) }
+.sd-md li > .sd-box:disabled { cursor:default }
+
+/* 资源引用：chip 与图片预览 */
+.sd-md a.sd-chip, .sd-md a.sd-xi { display:inline-flex; align-items:center; gap:4px; vertical-align:-2px; margin:0 1px; padding:1px 8px 1px 5px; border:1px solid var(--line,#e3e8f4); border-radius:99px; background:var(--soft,#eaf1ff); color:var(--deep,#1e40af); font-size:.92em; line-height:1.5; text-decoration:none; white-space:nowrap; cursor:pointer }
+.sd-md a.sd-chip svg, .sd-md a.sd-xi svg { width:13px; height:13px; fill:none; stroke:var(--accent,#2563eb); stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round }
+.sd-md a.sd-chip:hover, .sd-md a.sd-xi:hover { border-color:var(--accent,#2563eb); background:#fff }
+.sd-md .sd-img { display:inline-block; max-width:100%; margin:2px 0; vertical-align:bottom; line-height:0 }
+.sd-md .sd-img img { display:block; max-width:min(100%,560px); max-height:360px; border:1px solid var(--line,#e3e8f4); border-radius:8px; background:#fff; object-fit:contain }
+.sd-md .sd-img img:not([src]) { width:120px; height:64px; background:var(--fog,#f4f6fb) }
+.sd-md .sd-img-err { padding:2px 8px; border:1px dashed var(--line,#e3e8f4); border-radius:6px; color:var(--muted,#60708a); font-size:12px; line-height:1.5 }
+
+/* 编辑态覆盖 docs.css 的“锁定块”样式 */
+.sd-ed .sd-md :is(a,span)[contenteditable=false] { outline:none; cursor:pointer; margin-block:0 }
+.sd-ed .sd-md .sd-img[contenteditable=false] { cursor:default }
+.sd-ed .sd-md :is(a,span)[contenteditable=false]::selection,
+.sd-ed .sd-md .sd-img img::selection { background:#9fc0ff }
+.sd-ed .sd-md { caret-color:var(--accent,#2563eb); min-height:160px }
+.sd-ed .sd-md tr:focus-within td { background:#fbfdff }
+.sd-ed .sd-hint { padding:4px 10px; background:var(--soft,#eaf1ff); color:var(--deep,#1e40af); font-size:12px }
+
+/* —— / 命令与 @ 引用菜单 —— */
+.sd-ed .sd-pop { position:fixed; z-index:90; display:flex; flex-direction:column; gap:1px; max-height:min(320px,60vh); overflow:auto; padding:4px; border:1px solid var(--line,#e3e8f4); border-radius:10px; background:var(--surface,#fff); box-shadow:var(--floating,0 4px 12px #11204412,0 18px 52px #11204429) }
+.sd-ed .sd-pop[hidden] { display:none }
+.sd-ed .sd-pop button { display:flex; align-items:center; justify-content:flex-start; gap:8px; width:100%; min-height:30px; padding:4px 8px; border:0; border-radius:6px; background:transparent; color:var(--ink,#1e293b); font-size:13px; font-weight:400; text-align:left; white-space:nowrap; cursor:pointer }
+.sd-ed .sd-pop button[aria-selected=true] { background:var(--soft,#eaf1ff); color:var(--deep,#1e40af) }
+.sd-ed .sd-pop .sd-pop-i { display:inline-flex; align-items:center; justify-content:center; flex:none; width:22px; height:22px; color:var(--accent,#2563eb) }
+.sd-ed .sd-pop .sd-pop-i svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round }
+.sd-ed .sd-pop .sd-pop-i img { width:22px; height:22px; border:1px solid var(--line,#e3e8f4); border-radius:4px; object-fit:cover; background:var(--fog,#f4f6fb) }
+.sd-ed .sd-pop .sd-pop-t { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis }
+.sd-ed .sd-pop small { flex:none; max-width:45%; overflow:hidden; text-overflow:ellipsis; color:var(--muted,#60708a); font-size:11.5px }
+.sd-ed .sd-pop .sd-pop-g { position:sticky; top:-4px; z-index:1; padding:5px 8px 2px; background:var(--surface,#fff); color:var(--muted,#60708a); font-size:11px; font-weight:600; letter-spacing:.3px }
+.sd-ed .sd-pop .sd-pop-g:not(:first-child) { margin-top:3px; border-top:1px solid var(--line,#e3e8f4) }
+.sd-ed .sd-pop .sd-pop-empty { padding:8px 10px; color:var(--muted,#60708a); font-size:12px }
+
+/* 链接输入浮层 */
+.sd-ed form.sd-linkbox { flex-direction:row; align-items:center; gap:6px; width:min(340px,calc(100vw - 16px)); max-height:none; padding:6px }
+.sd-ed form.sd-linkbox input { flex:1; min-width:0; min-height:28px; padding:3px 8px; border:1px solid var(--field,#cdd7e7); border-radius:6px; font:inherit }
+.sd-ed form.sd-linkbox input:focus { outline:2px solid var(--accent,#2563eb); outline-offset:-1px }
+.sd-ed form.sd-linkbox button { width:auto; justify-content:center; padding:3px 12px; background:var(--accent,#2563eb); color:#fff }

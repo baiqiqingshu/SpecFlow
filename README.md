@@ -9,7 +9,7 @@
 3. 双击 `SpecFlow.exe`：缺少 node/git 时有中文提示；否则后台启动服务并打开独立窗口。`config.json` 默认 `demo:true`，首次启动自动生成会议室预约示例（`data/demo-repo`、`data/demo-code`）。
 4. `SpecFlow.exe --stop` 停止服务，`SpecFlow.exe --doctor` 环境自检（写入 `logs/doctor.txt`）。命令行：`node app\cli.mjs list`。
 
-详见 [安装与使用](docs/安装与使用.md) · [工作台使用](docs/usage.md) · [中文示例](docs/demo.md) · [数据和接口](docs/contract.md)。
+详见 [安装与使用](docs/安装与使用.md) · [数据和接口](docs/contract.md) · [开发交接](docs/开发交接.md)。
 
 ## 架构
 
