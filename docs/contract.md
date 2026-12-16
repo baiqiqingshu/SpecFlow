@@ -1,4 +1,4 @@
-# SpecFlow 数据与接口契约（0.6.0）
+# SpecFlow 数据与接口契约（0.7.0）
 
 代码是唯一事实；本文是按现状校对的摘要。
 
@@ -8,9 +8,9 @@ Node.js 22+ 原生模块，仓内相对路径用 `/`。`core/dispatch.mjs` 同�
 
 | action | 说明 |
 | --- | --- |
-| `state` | 返回 `root,branch,branches,head,writable,user,dirty,remote,log,diff,files,items,roots,appRoot,workflows,docKinds,legacyDocs`。未连接时 `root` 为空。`files` 是受管文本，不含 `users/` 与附件正文。`data.heavy===false` 只取轻量状态，`data.light===false` 强制重读 |
+| `state` | 返回 `root,branch,branches,head,writable,user,dirty,remote,log,diff,files,items,roots,appRoot,workflows,docKinds,legacyDocs,serverStale`。未连接时 `root` 为空。`serverStale`：源码态下服务启动后 `server.mjs`、`cli.mjs`、`demo.mjs`、`core/*.mjs` 任一 mtime 变新即为 `true`（后台仍是旧代码，需重启服务；结果 2 秒内复用），发布态恒为 `false`。`files` 是受管文本，不含 `users/` 与附件正文。`data.heavy===false` 只取轻量状态，`data.light===false` 强制重读 |
 | `list` | 工作区标识、分支、head、写权限与实体 |
-| `context` | `{code}`，接受项目、AR 或问题单编号 |
+| `context` | `{code}`，接受项目、AR 或问题单编号（见“上下文”） |
 | `open/init/clone` | `{root,user,url?,branch?}`；打开已有仓默认切到 master，初始化或克隆使用空目录 |
 | `switch/create` | `{head,branch}`；新建个人分支 `users/<user>/<topic>` |
 | `sync/push` | `{head}` |
@@ -20,7 +20,7 @@ Node.js 22+ 原生模块，仓内相对路径用 `/`。`core/dispatch.mjs` 同�
 | `assetsAll` | `{project?}` → `{groups}`（见“静态资源”） |
 | `assetRead` | `{path}` |
 | `compare` / `roots` | 分支比较 / 配置仓库查找目录 |
-| `bridgeEnqueue/bridgeStatus/bridgeClear/bridgeInfo`、`installSkills/skillsStatus/installMiniapp` | OpenBitFun 联动（`core/bridge.mjs`、`core/install.mjs`） |
+| `bridgeEnqueue/bridgeRetarget/bridgeStatus/bridgeClear/bridgeInfo`、`installSkills/skillsStatus/installMiniapp/installMiniappHost` | OpenBitFun 联动（`core/bridge.mjs`、`core/install.mjs`）。`bridgeEnqueue` 入参 `{title,prompt,workflow,code,project,cwd?,target?}`，`target` 为 `session`（默认）或 `miniapp`，返回 `{id,duplicate?,target,pending,pendingSession,pendingMiniapp,claim,connected}`（`claim` 为可复制的领取指令）；`bridgeRetarget {id,target}` 仅改派待领取任务；`bridgeStatus` 返回 `{connected,lastPollAt,pending,pendingSession,pendingMiniapp,running,tasks[]}`，任务含 `target`、`state`（pending/claimed/running/done/failed）、`claimedAt`、`claimedBy`；`bridgeInfo` 另含 `claim`、`appRoot`、`nodePath`；`installMiniapp {open?}` 生成预置地址与令牌的导入包；`installMiniappHost {check?}` 把小应用直接安装/更新到 `%APPDATA%/openbitfun/data/miniapps/specflow-bridge/`，返回 `{status:installed|updated|unchanged|skipped,path,reason?,version?,others[],check?}`（见“服务”） |
 | `doctor` | 环境自检文本 |
 
 `.local/`（发布态 `data/`）保存本机状态，不随应用分发。
@@ -39,7 +39,7 @@ Node.js 22+ 原生模块，仓内相对路径用 `/`。`core/dispatch.mjs` 同�
 
 - `upsert`：`{head,op,item,uploads?}`。实体含 `type,code,title,id,path`，新建不传 id，更新保留 id、编号、父级与类型。类型：project、ir、sr、ar、case、group、run、issue、igroup。
   - 项目支持 `repositories:[{id,url,defaultBranch,kind}]` 和 `mode`（light、standard、strict）。
-  - IR → SR → AR 按 `parent` 编号相连；AR 与 issue 以 `projectIds` 关联项目；AR 以 `ac:[{code,title}]` 保存验收条件。
+  - IR → SR → AR 按 `parent` 编号相连；AR 与 issue 以 `projectIds` 关联项目；issue 另以 `reqIds` 关联需求（IR/SR/AR 编号）；AR 以 `ac:[{code,title}]` 保存验收条件。
   - `status` 通用约定取值 draft / analyzing / developing / paused / done / archived（历史自由值原样保留）。
   - 创建项目 / AR / 问题单时按 `docKinds` 生成初始文档：项目 `spec/<key>.md`、AR `requirements/<IR>/<SR>/<AR>/<key>.md`、问题单 `issues/<code>/<key>.md`（六篇）。
 - `delete`：`{head,op,code}`，可删 case、group、run、igroup。issue 不可删除。
@@ -53,7 +53,12 @@ Node.js 22+ 原生模块，仓内相对路径用 `/`。`core/dispatch.mjs` 同�
 
 ### 问题单
 
-issue 是顶层实体（`issues/<code>/issue.json`），以 `group` 归属 igroup，`projectIds` 关联项目。igroup 是多级分组（`issues/groups/<code>.json`），`parent` 指向另一 igroup 或空，禁止成环。
+issue 是顶层实体（`issues/<code>/issue.json`），界面为扁平列表：
+
+- `projectIds: string[]`：关联项目（一般一个）。
+- `reqIds: string[]`：关联需求，元素为 IR/SR/AR 编号；引用必须存在且类型为 ir/sr/ar（否则报“引用了不存在的需求”）；旧数据无该字段时归一化为 `[]`。
+- `status` 中挂起为 `suspended`（需求为 `paused`），其余同通用取值。
+- 兼容保留：igroup（`issues/groups/<code>.json`，`parent` 指向另一 igroup 或空，禁止成环）与 issue 的 `group` 字段后端仍校验、可删除（删除时组内 issue 解组），但界面不再展示或新建，示例数据也不再使用。
 
 ## 用例、分组与附件
 
@@ -70,8 +75,11 @@ issue 是顶层实体（`issues/<code>/issue.json`），以 `group` 归属 igrou
 
 ## 浏览器
 
-- 页面模块导出 `render(el,ctx)`。`web/entities.mjs`：工作台、项目与需求；`web/issues.mjs`：问题单；`web/docs.mjs`：文档中心、知识、模板及右侧栏（工作流｜静态资源）；`web/cases.mjs`：用例；`web/editor.mjs`：所见即所得编辑器；`web/help.mjs`：帮助；`web/openbitfun.mjs`：OpenBitFun 集成；其他页面与导航由 `web/main.mjs` 管理。
-- `ctx` 提供 `s,page,code,path,go,save,api,toast,copy,esc,setGuard`；`save` 自动附带 head 并刷新。业务输入须转义，只读状态禁用写入。
+- 页面模块导出 `render(el,ctx)`。`web/entities.mjs`：工作台、需求管理、项目管理；`web/issues.mjs`：问题单；`web/docs.mjs`：模板管理页 + 文档就地管理导出 + 右侧栏（工作流｜静态资源）；`web/skills.mjs`：技能工作流；`web/cases.mjs`：用例；`web/editor.mjs`：所见即所得编辑器；`web/help.mjs`：帮助；`web/openbitfun.mjs`：OpenBitFun 集成；`web/ui.mjs`：列表公共展示；其他页面与导航由 `web/main.mjs` 管理。
+- 导航页面键：`home, needs, issues, projects, cases, skills, templates, git, settings, bitfun, help`。`go('docs'|'knowledge', code, path)` 为兼容入口，按对象类型改投 projects / issues / needs（只有路径时按目录前缀找所属对象）。
+- `ctx` 提供 `s,page,code,path,go,save,mutate,api,toast,copy,esc,setGuard`；`save` 自动附带 head、合并实体并刷新，`mutate` 写入但不合并实体、不重绘。业务输入须转义，只读状态禁用写入。
+- 文档就地管理（`web/docs.mjs`）：`docList(s,item)` → `[{path,key,title,desc,exists,core,legacy}]`（核心文档含未创建，其后为目录下其他 .md；IR/SR 返回 `[]`）；`mountDoc(host,ctx,path)` → `{edit,flush,owner}`；`mountDocCards(host,ctx,item)`；`mountSide(host,ctx,subject,path)`；`newDocDialog(ctx,item,opener)`；`createDoc(ctx,item,key,title)`；辅助 `pageOf(item)`、`docDirOf(item)`、`ownerOf(s,path)`。
+- 列表编号（`web/ui.mjs`）：`codeTitle(code,title,{pre,post,mark})` 输出“小字编号在上、标题在下”，两者都带复制图标；`copyIcon(text,label)`；`main.mjs` 在捕获阶段统一处理 `[data-copy-text]` 点击复制。
 - 编辑器导出（`web/editor.mjs`）：
   - `editor(host, initial, ctx, onChange, options)` → 含 `read()`；`options.assets: async () => [{path,rel,name,size,owner:{code,type,title}}]`（`assetsAll` 摊平），`options.docPath` 为当前文档路径。
   - `markdown(area, text, esc, editing, opts)`：渲染，引用显示为 `a.sd-chip`。
@@ -81,11 +89,17 @@ issue 是顶层实体（`issues/<code>/issue.json`），以 `group` 归属 igrou
 
 ## 服务
 
-API 只允许本机同源 POST，请求头 `X-SpecFlow: 1`。默认监听 `127.0.0.1:42731`；`SPECFLOW_PORT`（1024–65535）可指定端口，预检、Host、Origin 与启动地址使用同一端口。`SPECFLOW_HOST=0.0.0.0`（局域网模式）必须同时设置 `SPECFLOW_TOKEN`，请求携带 `x-specflow-token`；仅限可信内网。`/bridge/*` 为 OpenBitFun 桥接（token 鉴权、仅回环），`/sf-install.tgz` 提供技能安装包。
+API 只允许本机同源 POST，请求头 `X-SpecFlow: 1`。默认监听 `127.0.0.1:42731`；`SPECFLOW_PORT`（1024–65535）可指定端口，预检、Host、Origin 与启动地址使用同一端口。`SPECFLOW_HOST=0.0.0.0`（局域网模式）必须同时设置 `SPECFLOW_TOKEN`，请求携带 `x-specflow-token`；仅限可信内网。`/bridge/*` 为 OpenBitFun 桥接（token 鉴权、仅回环；令牌用 `X-SpecFlow-Token` 头或 `?token=`）：`GET /bridge/ping`；`GET /bridge/poll?wait=&max=`（仅返回 `target=miniapp` 的待处理任务）；`GET /bridge/claim?id=<可选，支持≥6位前缀>&by=<可选>`（主会话领取，返回最早的 `target=session` 待领取任务或指定 id，置为 running，返回 `{ok,task:{id,title,code,project,workflow,cwd,prompt,...}|null}`，已领取的任务可按 id 重读）；`GET /bridge/list`（session 任务的待领取/进行中摘要，不含 prompt）；`GET|POST /bridge/report {id,state:pending|claimed|running|done|failed,message?,sessionId?}`。CLI：`node cli.mjs tasks list | tasks claim [id] [--by 名称] | tasks report <id> --state running|done|failed --message "…"`（旧 `report <id> <state> [说明]` 仍可用）。session 任务不会被小应用拿走，未领取 24 小时过期，`/sf-install.tgz` 提供技能安装包。
+
+小应用自动安装：服务启动时执行一次 `installMiniappToHost`（源码态另监听 `openbitfun-app/` 变更）。只替换目标目录中的 `source/`、`package.json`、`meta.json`、`compiled.html`、`.specflow-sync.json`，保留 `storage.json`、`tasks/` 等应用数据；内容哈希不变则跳过；OpenBitFun 未安装则跳过。`config.json` 的 `openbitfun.autoSync`（默认 `true`）或 `openbitfun.enabled:false` 关闭；只要设置了 `SPECFLOW_PORT` 环境变量（不论端口是否与配置相同）就不自动同步；`SPECFLOW_OPENBITFUN_AUTOSYNC=1/0` 强制开/关。`SpecFlow.exe` 启动器不设置 `SPECFLOW_PORT`，正常使用不受影响。
 
 ## 上下文（context）
 
 `context({code})` 返回 `selected, indexes, templates, rules, specs, documents, requirements, projects, …`：
 
-- `selected` 可为项目、AR 或问题单。选问题单时 `documents` 含 `issues/<code>/*.md` 全部文档（六篇及历史文档），`requirements` 为空，`projects` 取其 `projectIds`。
+- `selected` 可为项目、AR 或问题单。选问题单时：
+  - `documents` 含 `issues/<code>/*.md` 全部文档（六篇及历史文档），以及关联 AR 的文档；
+  - `requirements` 为 `reqIds` 中的 AR，以及 `reqIds` 中 IR/SR 下的全部 AR（按 AR 方式纳入，含验收覆盖）；
+  - `projects` 为 `projectIds` ∪ 上述 AR 的 `projectIds`；
+  - `links: {projects, requirements}`：问题单**直接**关联的项目与需求（含没有 AR 的 IR/SR），仅问题单返回。
 - 项目 `spec/` 下的 `index.md` 归 `indexes`，`rules` / `业务规则` / `features.md` 归 `rules`，其余 spec 顶层文档归 `specs`。

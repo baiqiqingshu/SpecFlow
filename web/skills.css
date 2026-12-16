@@ -1,0 +1,36 @@
+/* 技能工作流：目标组合框（web/skills.mjs） */
+.sk-target { display:grid; gap:4px }
+.sk-target-h { display:flex; align-items:center; justify-content:space-between; gap:8px; min-height:22px }
+.sk-target-h label { font-size:13px; font-weight:550 }
+.sk-kind { display:inline-flex; align-items:center; font-size:12px; color:var(--muted); white-space:nowrap }
+.sk-combo { position:relative }
+.sk-combo input { display:block; width:100%; padding-right:34px; text-overflow:ellipsis }
+.sk-combo-btn { position:absolute; top:1px; right:1px; bottom:1px; display:grid; place-items:center; width:30px; min-height:0; padding:0; border:0; border-radius:0 6px 6px 0; background:transparent; color:#566b8a }
+.sk-combo-btn:enabled:hover { color:var(--deep); background:transparent }
+.sk-combo-btn svg { fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round }
+.sk-combo-btn[aria-expanded=true] svg { transform:rotate(180deg) }
+.sk-pop { position:absolute; z-index:25; top:calc(100% + 4px); left:0; right:0; display:grid; grid-template-rows:minmax(0,1fr) auto; max-height:min(56dvh,440px); overflow:hidden; background:var(--surface); border:1px solid var(--line); border-radius:9px; box-shadow:var(--floating) }
+#targetList { min-height:0; overflow:auto; overscroll-behavior:contain; padding:0 4px 4px; scroll-padding-top:26px }
+.sk-grp { position:sticky; top:0; z-index:1; display:flex; align-items:baseline; gap:5px; padding:7px 6px 3px; font-size:11px; font-weight:600; color:var(--muted); background:var(--surface) }
+.sk-grp small { font-size:11px; font-weight:400; font-variant-numeric:tabular-nums }
+#targetList [role=option] { display:flex; align-items:center; padding:5px 8px; border-radius:6px; cursor:pointer }
+#targetList [role=option]:hover { background:var(--fog) }
+#targetList [role=option][data-current] { color:var(--deep); background:var(--soft) }
+#targetList [role=option][data-current] .sf-title { font-weight:600 }
+#targetList [role=option][aria-selected=true] { outline:2px solid var(--accent); outline-offset:-2px }
+#targetList mark { color:inherit; background:#ffe38a; padding:0 1px; border-radius:2px }
+.sk-more { padding:4px 8px 2px; font-size:12px; color:var(--muted) }
+.sk-empty { padding:16px 10px; font-size:12px; color:var(--muted); text-align:center }
+.sk-pop-foot { padding:4px 10px; font-size:11px; color:var(--muted); background:var(--fog); border-top:1px solid var(--line) }
+.sk-st { display:inline-block; margin-left:6px; padding:0 6px; font-size:11px; line-height:1.55; font-weight:500; white-space:nowrap; vertical-align:1px; border-radius:5px; color:var(--deep); background:var(--soft) }
+.sk-st[data-st=draft] { color:#5b6472; background:#eef1f5 }
+.sk-st[data-st=analyzing] { color:#1d4ed8; background:#dbeafe }
+.sk-st[data-st=developing] { color:#93460d; background:#ffedd5 }
+.sk-st[data-st=paused],.sk-st[data-st=suspended] { color:#475569; background:#e8edf4 }
+.sk-st[data-st=done] { color:#087554; background:#e5f7ef }
+.sk-st[data-st=archived] { color:#3f4a5e; background:#dfe4ec }
+@media (prefers-reduced-motion:no-preference) {
+  .sk-pop:not([hidden]) { animation:sk-drop .16s cubic-bezier(.16,1,.3,1) }
+  .sk-combo-btn svg { transition:transform .16s cubic-bezier(.16,1,.3,1) }
+}
+@keyframes sk-drop { from { opacity:0; transform:translateY(-4px) } }

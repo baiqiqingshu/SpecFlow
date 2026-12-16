@@ -21,7 +21,65 @@ function writable(state){
   if(!state.writable) throw Error(`当前分支 ${state.branch||'(无)'} 只读或不是本人分支，先切换到 users/<user>/<topic> 再写入`)
 }
 
+// 经本机 SpecFlow 服务的 /bridge/* 接口收发任务（令牌取自 bridge.json，端口取自 SPECFLOW_PORT 或 config.json）
+async function bridgeCall(path,params={}){
+  let token
+  try { token=JSON.parse(readFileSync(join(dataDir(),'bridge.json'),'utf8').replace(/^\uFEFF/,'')).token } catch { /* 下面统一报错 */ }
+  const port=Number(process.env.SPECFLOW_PORT??config().port)||42731
+  if(!token) throw Error('找不到桥接令牌：SpecFlow 服务似乎从未启动，请先启动 SpecFlow 桌面端或 start.cmd')
+  const q=new URLSearchParams(Object.entries(params).filter(([,v])=>v!==undefined&&v!=='')).toString()
+  let res
+  try { res=await fetch(`http://127.0.0.1:${port}${path}${q?'?'+q:''}`,{headers:{'X-SpecFlow-Token':token},signal:AbortSignal.timeout(15000)}) }
+  catch { throw Error(`无法连接 SpecFlow 服务（127.0.0.1:${port}）：请先启动 SpecFlow 桌面端；若使用了其他端口，请设置环境变量 SPECFLOW_PORT`) }
+  const body=await res.json().catch(()=>({}))
+  if(res.status===401) throw Error('桥接令牌无效：SpecFlow 服务可能使用了其他数据目录（SPECFLOW_HOME）')
+  if(!res.ok) throw Error(body.error||`请求失败 ${res.status}`)
+  return body
+}
+function flags(args){
+  const pos=[],opt={}
+  for(let i=0;i<args.length;i++){
+    if(args[i].startsWith('--')) opt[args[i].slice(2)]=args[++i]??''
+    else pos.push(args[i])
+  }
+  return {pos,opt}
+}
+const taskState={pending:'待领取',claimed:'已领取',running:'进行中',done:'已完成',failed:'失败'}
+const when=t=>t?new Date(t).toLocaleString('zh-CN',{hour12:false}):'-'
+async function tasksCommand(args){
+  const [sub,...rest]=args
+  const usage='用法: node cli.mjs tasks list | tasks claim [任务ID] [--by 名称] | tasks report <任务ID> --state running|done|failed --message "说明"'
+  if(sub==='list'){
+    const {tasks}=await bridgeCall('/bridge/list')
+    if(!tasks.length) return '暂无待领取或进行中的任务'
+    return [`# ${tasks.length} 个任务（待领取 ${tasks.filter(t=>t.state==='pending').length}）`,...tasks.map(t=>[t.id,taskState[t.state]||t.state,t.code||'-',t.workflow||'-',t.title,when(t.createdAt)].join('\t'))].join('\n')
+  }
+  if(sub==='claim'){
+    const {pos,opt}=flags(rest)
+    const {task}=await bridgeCall('/bridge/claim',{id:pos[0],by:opt.by})
+    if(!task) return '没有待领取的 SpecFlow 任务'
+    return [`【SpecFlow 任务】${task.title}`,
+      `编号：${task.code||'-'}${task.project?`（项目 ${task.project}）`:''}`,
+      `工作流：${task.workflow||'-'}`,
+      `项目目录：${task.cwd||'（未指定，使用当前会话工作区；访问其他目录请用绝对路径）'}`,
+      `任务ID：${task.id}`,
+      '','----- 任务提示词开始 -----',task.prompt,'----- 任务提示词结束 -----','',
+      '请在当前会话中按上述提示词执行；若本会话工作区不是项目目录，读写项目文件请使用绝对路径。',
+      `阶段性进展：node cli.mjs tasks report ${task.id} --state running --message "..."`,
+      `完成后请运行 node cli.mjs tasks report ${task.id} --state done|failed --message "一句话结果"`].join('\n')
+  }
+  if(sub==='report'){
+    const {pos,opt}=flags(rest)
+    const id=pos[0],st=opt.state??pos[1],msg=opt.message??pos.slice(opt.state===undefined?2:1).join(' ')
+    if(!id||!['running','done','failed'].includes(st)) throw Error(usage)
+    await bridgeCall('/bridge/report',{id,state:st,message:String(msg||'').slice(0,1000)})
+    return `已回报 ${id} -> ${st}`
+  }
+  throw Error(usage)
+}
+
 export async function desktopCommand(cmd,args){
+  if(cmd==='tasks') return tasksCommand(args)
   if(cmd==='items'){
     const i=args.indexOf('--type'),type=i>=0?String(args[i+1]||'').toLowerCase():''
     if(i>=0&&!TYPES.includes(type)) throw Error(`--type 须为 ${TYPES.join('|')}`)
@@ -58,12 +116,7 @@ export async function desktopCommand(cmd,args){
   if(cmd==='report'){
     const state=rest[0]
     if(!code||!['running','done','failed'].includes(state)) throw Error('用法: node cli.mjs report <任务ID> <running|done|failed> [说明]')
-    const {token}=JSON.parse(readFileSync(join(dataDir(),'bridge.json'),'utf8').replace(/^﻿/,''))
-    const port=Number(process.env.SPECFLOW_PORT??config().port)||42731
-    const q=new URLSearchParams({id:code,state,message:rest.slice(1).join(' ').slice(0,1000)})
-    const res=await fetch(`http://127.0.0.1:${port}/bridge/report?${q}`,{headers:{'X-SpecFlow-Token':token}})
-    const body=await res.json().catch(()=>({}))
-    if(!res.ok) throw Error(body.error||`回报失败 ${res.status}`)
+    await bridgeCall('/bridge/report',{id:code,state,message:rest.slice(1).join(' ').slice(0,1000)})
     return `已回报 ${code} -> ${state}`
   }
   throw Error('未知命令')

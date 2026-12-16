@@ -1,7 +1,7 @@
 {
   "id": "specflow-bridge",
   "name": "SpecFlow 桥",
-  "description": "接收 SpecFlow 桌面端的“在 OpenBitFun 执行”任务，创建 Agent 会话并回报进度；可在小应用内观察并随时输入介入。",
+  "description": "可选的后台会话方式：接收 SpecFlow 桌面端改派给小应用的任务，创建小应用自有 Agent 会话并回报进度；默认的主会话领取无需本应用。",
   "icon": "Workflow",
   "category": "developer",
   "tags": ["SpecFlow", "内网研发"],

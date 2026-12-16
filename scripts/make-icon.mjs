@@ -1,37 +1,69 @@
+// 生成 SpecFlow 图标「流程节点」：launcher/icon.ico（16–256 多尺寸）、launcher/icon.svg、web/favicon.svg。
+// 用法：node scripts/make-icon.mjs [预览.png [尺寸=256 [放大倍数=1]]]
 import {writeFileSync} from 'node:fs'
 import {deflateSync} from 'node:zlib'
 import {join, resolve} from 'node:path'
 import {fileURLToPath} from 'node:url'
 
 const root = resolve(fileURLToPath(new URL('..', import.meta.url)))
-const PATH = 'M21 8H12a3.5 3.5 0 0 0 0 7h6a3.5 3.5 0 0 1 0 7H9'
-const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="30" height="30" viewBox="0 0 30 30"><defs><linearGradient id="g" gradientUnits="userSpaceOnUse" x1="1.41" y1="-1.19" x2="28.59" y2="31.19"><stop offset="0" stop-color="#60a5fa"/><stop offset=".55" stop-color="#2563eb"/><stop offset="1" stop-color="#1e40af"/></linearGradient></defs><rect width="30" height="30" rx="9" fill="url(#g)"/><path d="${PATH}" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/></svg>\n`
-writeFileSync(join(root, 'launcher', 'icon.svg'), svg)
-writeFileSync(join(root, 'web', 'favicon.svg'), svg)
+// 图形定义（30×30 viewBox），SVG 与光栅化共用
+const RADIUS = 8
+const STOPS = [[0, '#334155'], [1, '#0f172a']]
+const PATH = 'M9 8.5V12.5Q9 15 11.5 15H18.5Q21 15 21 17.5V21.5'
+const STROKE = 2.4
+const DOTS = [[9, 8.5, 3, '#fff'], [15, 15, 2.1, '#fff'], [21, 21.5, 3.2, '#34d399']]
+// 140° 线性渐变（与 CSS 一致：方向 (sin, -cos)，渐变线覆盖整个方块）
+const th = 140 * Math.PI / 180, gx = Math.sin(th), gy = -Math.cos(th), half = 15 * (Math.abs(gx) + Math.abs(gy))
+const f2 = v => +v.toFixed(2)
 
-const pts = [[21, 8], [12, 8]]
-for (let i = 1; i <= 32; i++) { const a = -Math.PI / 2 - Math.PI * i / 32; pts.push([12 + 3.5 * Math.cos(a), 11.5 + 3.5 * Math.sin(a)]) }
-pts.push([18, 15])
-for (let i = 1; i <= 32; i++) { const a = -Math.PI / 2 + Math.PI * i / 32; pts.push([18 + 3.5 * Math.cos(a), 18.5 + 3.5 * Math.sin(a)]) }
-pts.push([9, 22])
+const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="30" height="30" viewBox="0 0 30 30"><defs><linearGradient id="sf-g" gradientUnits="userSpaceOnUse" x1="${f2(15 - gx * half)}" y1="${f2(15 - gy * half)}" x2="${f2(15 + gx * half)}" y2="${f2(15 + gy * half)}">${STOPS.map(([o, c]) => `<stop offset="${o}" stop-color="${c}"/>`).join('')}</linearGradient></defs><rect width="30" height="30" rx="${RADIUS}" fill="url(#sf-g)"/><path d="${PATH}" fill="none" stroke="#fff" stroke-width="${STROKE}" stroke-linecap="round" stroke-linejoin="round"/>${DOTS.map(([x, y, r, c]) => `<circle cx="${x}" cy="${y}" r="${r}" fill="${c}"/>`).join('')}</svg>\n`
+
+// 路径（仅绝对 M/L/H/V/Q）采样为折线
+function polyline(d) {
+  const tok = d.match(/[MLHVQ]|-?\d*\.?\d+/g), pts = []
+  let i = 0, cmd = '', x = 0, y = 0
+  const num = () => +tok[i++]
+  while (i < tok.length) {
+    if (/[A-Z]/.test(tok[i])) cmd = tok[i++]
+    if (cmd === 'M' || cmd === 'L') { x = num(); y = num(); pts.push([x, y]) }
+    else if (cmd === 'H') { x = num(); pts.push([x, y]) }
+    else if (cmd === 'V') { y = num(); pts.push([x, y]) }
+    else if (cmd === 'Q') {
+      const cx = num(), cy = num(), ex = num(), ey = num()
+      for (let k = 1; k <= 24; k++) { const t = k / 24, u = 1 - t; pts.push([u * u * x + 2 * u * t * cx + t * t * ex, u * u * y + 2 * u * t * cy + t * t * ey]) }
+      x = ex; y = ey
+    } else throw Error(`不支持的路径命令：${cmd}`)
+  }
+  return pts
+}
+const pts = polyline(PATH)
 const segs = pts.slice(1).map((p, i) => [...pts[i], ...p])
 const distSeg = (x, y, [ax, ay, bx, by]) => {
   const dx = bx - ax, dy = by - ay, t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)))
   return Math.hypot(x - ax - t * dx, y - ay - t * dy)
 }
-const stops = [[0, [0x60, 0xa5, 0xfa]], [.55, [0x25, 0x63, 0xeb]], [1, [0x1e, 0x40, 0xaf]]]
+const rgb = h => { h = h.slice(1); if (h.length === 3) h = [...h].map(c => c + c).join(''); return [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16)) }
+const stops = STOPS.map(([o, c]) => [o, rgb(c)])
+const dots = DOTS.map(([x, y, r, c]) => [x, y, r, rgb(c)])
+const WHITE = [255, 255, 255]
 const grad = t => {
   t = Math.max(0, Math.min(1, t))
   for (let i = 1; i < stops.length; i++) if (t <= stops[i][0]) {
-    const [t0, c0] = stops[i - 1], [t1, c1] = stops[i], k = (t - t0) / (t1 - t0)
+    const [t0, c0] = stops[i - 1], [t1, c1] = stops[i], k = (t - t0) / (t1 - t0 || 1)
     return c0.map((v, j) => v + (c1[j] - v) * k)
   }
-  return stops[2][1]
+  return stops.at(-1)[1]
 }
-const th = 140 * Math.PI / 180, gx = Math.sin(th), gy = -Math.cos(th), glen = Math.abs(gx) + Math.abs(gy)
 const inRound = (x, y, r) => {
   const cx = Math.max(r, Math.min(30 - r, x)), cy = Math.max(r, Math.min(30 - r, y))
   return Math.hypot(x - cx, y - cy) <= r
+}
+// 按绘制顺序取采样点颜色：渐变底 → 白色连线 → 节点圆（后者覆盖前者）
+function sample(x, y) {
+  if (!inRound(x, y, RADIUS)) return null
+  for (let i = dots.length - 1; i >= 0; i--) { const [cx, cy, r, c] = dots[i]; if (Math.hypot(x - cx, y - cy) <= r) return c }
+  if (segs.some(s => distSeg(x, y, s) <= STROKE / 2)) return WHITE
+  return grad(.5 + ((x - 15) * gx + (y - 15) * gy) / (2 * half))
 }
 
 function render(size) {
@@ -39,17 +71,21 @@ function render(size) {
   for (let py = 0; py < size; py++) for (let px = 0; px < size; px++) {
     let a = 0, r = 0, g = 0, b = 0
     for (let sy = 0; sy < n; sy++) for (let sx = 0; sx < n; sx++) {
-      const x = (px + (sx + .5) / n) * k, y = (py + (sy + .5) / n) * k
-      if (!inRound(x, y, 9)) continue
-      let c
-      if (segs.some(s => distSeg(x, y, s) <= 1.3)) c = [255, 255, 255]
-      else c = grad(.5 + ((x - 15) * gx + (y - 15) * gy) / (30 * glen))
+      const c = sample((px + (sx + .5) / n) * k, (py + (sy + .5) / n) * k)
+      if (!c) continue
       a++; r += c[0]; g += c[1]; b += c[2]
     }
     const o = (py * size + px) * 4
     if (a) { buf[o] = Math.round(r / a); buf[o + 1] = Math.round(g / a); buf[o + 2] = Math.round(b / a); buf[o + 3] = Math.round(255 * a / (n * n)) }
   }
   return buf
+}
+// 最近邻放大（仅预览用）
+function zoom(size, rgba, z) {
+  if (z <= 1) return rgba
+  const S = size * z, out = Buffer.alloc(S * S * 4)
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) rgba.copy(out, (y * S + x) * 4, ((y / z | 0) * size + (x / z | 0)) * 4, ((y / z | 0) * size + (x / z | 0)) * 4 + 4)
+  return out
 }
 
 const crcTable = Array.from({length: 256}, (_, n) => { let c = n; for (let i = 0; i < 8; i++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0 })
@@ -77,17 +113,25 @@ function dib(size, rgba) {
   return Buffer.concat([head, px, Buffer.alloc(maskRow * size)])
 }
 
-const sizes = [16, 24, 32, 48, 64, 128, 256]
-const images = sizes.map(s => { const rgba = render(s); return s === 256 ? png(s, rgba) : dib(s, rgba) })
-const dir = Buffer.alloc(6 + 16 * sizes.length)
-dir.writeUInt16LE(1, 2); dir.writeUInt16LE(sizes.length, 4)
-let offset = dir.length
-sizes.forEach((s, i) => {
-  const o = 6 + i * 16
-  dir[o] = s === 256 ? 0 : s; dir[o + 1] = s === 256 ? 0 : s; dir.writeUInt16LE(1, o + 4); dir.writeUInt16LE(32, o + 6)
-  dir.writeUInt32LE(images[i].length, o + 8); dir.writeUInt32LE(offset, o + 12)
-  offset += images[i].length
-})
-writeFileSync(join(root, 'launcher', 'icon.ico'), Buffer.concat([dir, ...images]))
-if (process.argv[2]) writeFileSync(process.argv[2], png(256, render(256)))
-console.log('已生成 launcher/icon.ico、launcher/icon.svg、web/favicon.svg')
+{
+  writeFileSync(join(root, 'launcher', 'icon.svg'), svg)
+  writeFileSync(join(root, 'web', 'favicon.svg'), svg)
+  const sizes = [16, 24, 32, 48, 64, 128, 256]
+  const images = sizes.map(s => { const rgba = render(s); return s === 256 ? png(s, rgba) : dib(s, rgba) })
+  const dir = Buffer.alloc(6 + 16 * sizes.length)
+  dir.writeUInt16LE(1, 2); dir.writeUInt16LE(sizes.length, 4)
+  let offset = dir.length
+  sizes.forEach((s, i) => {
+    const o = 6 + i * 16
+    dir[o] = s === 256 ? 0 : s; dir[o + 1] = s === 256 ? 0 : s; dir.writeUInt16LE(1, o + 4); dir.writeUInt16LE(32, o + 6)
+    dir.writeUInt32LE(images[i].length, o + 8); dir.writeUInt32LE(offset, o + 12)
+    offset += images[i].length
+  })
+  writeFileSync(join(root, 'launcher', 'icon.ico'), Buffer.concat([dir, ...images]))
+  console.log('已生成 launcher/icon.ico、launcher/icon.svg、web/favicon.svg')
+}
+if (process.argv[2]) {
+  const size = Number(process.argv[3]) || 256, z = Number(process.argv[4]) || 1
+  writeFileSync(process.argv[2], png(size * z, zoom(size, render(size), z)))
+  console.log(`已输出预览 ${process.argv[2]}（${size}px ×${z}）`)
+}

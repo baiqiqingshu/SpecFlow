@@ -143,6 +143,8 @@ function normalize(input, index) {
   item.mode = input.mode || 'standard'
   check(['light','standard','strict'].includes(item.mode), '无效项目模式')
   if (type === 'ar' || type === 'issue') item.projectIds = list(input.projectIds ?? [])
+  // 问题单关联的需求（IR/SR/AR 编号）；旧数据无该字段时为 []
+  if (type === 'issue') item.reqIds = list(input.reqIds ?? [])
   item.acIds = list(input.acIds ?? [])
   item.ac = list(input.ac ?? [], a => ({ code: key(a.code), title: string(a.title, '验收标准', true) }), a => a.code)
   item.repositories = list(input.repositories ?? [], r => {
@@ -172,6 +174,7 @@ function validate(items) {
     if (x.type === 'ar') check(x.projectIds.every(p => index.get(p)?.type === 'project'), `${x.code} 引用了不存在的项目`)
     if (x.type === 'issue') {
       check(x.projectIds.every(p => index.get(p)?.type === 'project'), `${x.code} 引用了不存在的项目`)
+      check(x.reqIds.every(r => ['ir','sr','ar'].includes(index.get(r)?.type)), `${x.code} 引用了不存在的需求`)
       check(!x.group || index.get(x.group)?.type === 'igroup', `${x.code} 引用了不存在的问题单分组`)
     }
     if (x.type === 'igroup' && x.parent) {

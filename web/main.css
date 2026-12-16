@@ -19,7 +19,7 @@ body.compact #rail-grip { display:none }
 .skip:focus { transform:none }
 #rail { position:sticky; top:0; height:100vh; height:100dvh; overflow:auto; display:flex; flex-direction:column; gap:9px; padding:0 10px 8px; color:var(--ink); background:#fffffff2; backdrop-filter:blur(22px) saturate(145%); scrollbar-color:#c3cfe4 transparent; box-shadow:inset -1px 0 var(--line),4px 0 18px rgb(30 64 175 / .05) }
 .brand { display:flex; align-items:center; gap:10px; font:700 19px/1.2 'Segoe UI',system-ui,sans-serif; letter-spacing:-.4px; padding:9px 9px; border-bottom:1px solid var(--line); color:#1e293b }
-.brand svg { flex:none; background:linear-gradient(140deg,#60a5fa,#2563eb 55%,#1e40af); border-radius:9px; box-shadow:inset 0 1px #ffffff66,0 3px 12px #2563eb40 }
+.brand svg { flex:none; border-radius:27%; box-shadow:0 2px 6px #0f172a2e }
 #nav small { display:block; color:var(--muted); margin:11px 10px 4px; font-size:11px; letter-spacing:1px }
 #nav small:first-child { margin-top:0 }
 #nav button { display:flex; width:100%; align-items:center; gap:10px; padding:6px 11px; margin-bottom:1px; border:0; background:transparent; color:#475569; font-weight:500; white-space:nowrap }
@@ -48,6 +48,8 @@ body.compact #rail-grip { display:none }
 #refresh { white-space:nowrap; flex:none }
 #unpushed { flex:none; color:var(--deep); background:#dbeafe; border-color:#a8c3ff; font-weight:600; min-height:0; padding:4px 11px }
 #unpushed:enabled:hover { color:white; background:var(--accent); border-color:var(--accent) }
+#server-stale { flex:none; color:#93460d; background:#fff2da; border-color:#f0c27b; font-weight:600; min-height:0; padding:4px 11px; white-space:nowrap }
+#server-stale:hover { color:white; background:#c2410c; border-color:#c2410c }
 #sync-master { flex:none; display:inline-flex; align-items:center; gap:5px; color:var(--deep); background:#dbeafe; border-color:#a8c3ff; font-weight:600; min-height:0; padding:4px 11px }
 #sync-master svg { fill:none; stroke:currentColor; stroke-width:2.4; stroke-linecap:round; stroke-linejoin:round }
 #sync-master:enabled:hover { color:white; background:var(--accent); border-color:var(--accent) }
@@ -135,6 +137,15 @@ dialog { color:var(--ink); width:min(680px,94vw); max-height:90vh; max-height:90
 dialog::backdrop { background:rgb(30 41 59 / .38); backdrop-filter:blur(3px) }
 body:has(dialog:modal) { overflow:hidden }
 .copy-buffer { position:fixed; left:0; top:0; opacity:0; pointer-events:none }
+/* 列表通用：编号在标题上方（web/ui.mjs codeTitle） */
+.sf-ct { display:flex; flex-direction:column; gap:1px; flex:1; min-width:0; text-align:left }
+.sf-ct .sf-code { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:11px; line-height:1.3; font-weight:400; color:var(--muted) }
+.sf-ct .sf-code .en-tag,.sf-ct .sf-code .is-tag { margin-right:4px; font-size:10px; padding:0 4px }
+.sf-ct .sf-title { display:block; min-width:0; line-height:1.4; overflow-wrap:anywhere }
+.sf-cp { display:inline-grid; place-items:center; width:16px; height:16px; margin-left:3px; vertical-align:-3px; border-radius:4px; color:var(--muted); font-style:normal; cursor:copy; opacity:0 }
+.sf-cp svg { fill:none; stroke:currentColor; stroke-width:2; stroke-linejoin:round }
+:where(button,[role=option],tr,.sf-row):hover .sf-cp,.sf-ct:hover .sf-cp,.sf-cp:focus-visible { opacity:.7 }
+.sf-cp:hover { opacity:1 !important; color:var(--deep); background:var(--soft) }
 table { border-collapse:collapse; width:100%; text-align:left }
 th,td { border-bottom:1px solid var(--line); padding:5px 9px; height:34px }
 th { background:var(--fog); color:var(--muted); font-size:12px }

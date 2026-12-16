@@ -1,7 +1,6 @@
-.sf-docs {
-  display:grid; grid-template-columns:auto minmax(0,1fr); align-items:start; gap:var(--gap);
-  color:var(--ink); min-width:0; font-size:13px; overflow-wrap:anywhere; --sd-tint:var(--soft);
-}
+.sf-docs { color:var(--ink); min-width:0; font-size:13px; overflow-wrap:anywhere; --sd-tint:var(--soft) }
+/* 模板管理页：左目录 + 右文档 */
+.sf-docs.sd-tpl { display:grid; grid-template-columns:auto minmax(0,1fr); align-items:start; gap:var(--gap) }
 .sf-docs :is(.sd-tree,.sd-panel) { min-width:0; border:1px solid var(--line); border-radius:12px; background:var(--surface); box-shadow:var(--shadow) }
 .sf-docs :is(.sd-head,.sd-actions,.sd-tree-head,.sd-row,.sd-format,button) { display:flex; align-items:center; gap:6px; min-width:0 }
 .sf-docs :is(.sd-head,.sd-tree-head,.sd-format) { flex-wrap:wrap; padding:5px 9px; border-bottom:1px solid var(--line) }
@@ -21,7 +20,7 @@
 .sf-docs .sd-sort { display:flex; align-items:center; gap:5px; font-size:12px; color:var(--muted); font-weight:400; flex-basis:100% }
 .sf-docs .sd-sort select { flex:1; min-width:0; font-size:12px; min-height:28px }
 @media (min-width:901px) {
-  .sf-docs { height:100%; grid-template-rows:minmax(0,1fr); align-items:stretch }
+  .sf-docs.sd-tpl { height:100%; grid-template-rows:minmax(0,1fr); align-items:stretch }
   .sf-docs :is(.sd-panel,.sd-content) { display:flex; flex-direction:column; min-height:0; overflow:auto }
   .sf-docs :is(.sd-tree-head,.sd-head,.sd-format,.sd-hint) { flex:none }
   .sf-docs :is(.sd-content,.sd-entries,.sd-md,.sd-source) { flex:1; min-height:0 }
@@ -86,7 +85,7 @@
 .sf-docs .sd-md th { background:var(--fog,#f4f7f7) }
 .sf-docs [hidden] { display:none !important }
 @media (max-width:900px) {
-  .sf-docs,.sf-docs.with-side { grid-template-columns:minmax(0,1fr); gap:6px }
+  .sf-docs.sd-tpl { grid-template-columns:minmax(0,1fr); gap:6px }
   .sf-docs .sd-side,.sf-docs[data-side=off] .sd-side { width:auto }
   .sf-docs .sd-flows { max-height:40dvh }
   .sf-docs .sd-tree { position:static; max-height:min(34dvh,265px); width:auto !important }
@@ -181,7 +180,6 @@ dialog.sd-a-dialog .sd-a-file button svg { fill:none; stroke:currentColor; strok
 .sf-docs .sd-a-hint { padding:8px 10px; color:var(--muted); font-size:12px; border:1px dashed var(--line); border-radius:7px; margin:4px 2px }
 
 /* 右侧技能工作流侧栏 */
-@media (min-width:901px) { .sf-docs.with-side { grid-template-columns:auto minmax(0,1fr) auto } }
 .sf-docs .sd-side { display:flex; flex-direction:column; width:clamp(230px,19vw,284px); min-width:0; min-height:0; overflow:hidden; border:1px solid var(--line); border-radius:12px; background:var(--surface); box-shadow:var(--shadow) }
 .sf-docs .sd-side-head { display:flex; align-items:center; justify-content:space-between; gap:6px; padding:5px 8px; border-bottom:1px solid var(--line); font-size:14px }
 .sf-docs .sd-side-head button svg { transition:transform .18s }
@@ -354,3 +352,45 @@ dialog.sd-n-dialog button.sd-main:hover,dialog.sd-pick button.sd-main:hover { ba
 .sd-pick-body select { width:100%; font-size:13px }
 .sd-pick-act { display:flex; justify-content:flex-end; gap:8px }
 
+dialog.sd-claim { width:min(560px,92vw) }
+dialog.sd-claim .sd-a-body { display:grid; gap:10px }
+dialog.sd-claim .sd-a-body p { margin:0; line-height:1.6 }
+dialog.sd-claim .sd-claim-meta { color:var(--muted); font-size:12px }
+dialog.sd-claim .sd-pick-act button.sd-main { background:var(--accent); border-color:var(--accent); color:#fff }
+
+/* ───────── 0.7.0 文档就地管理：单篇文档、右侧栏、文档卡片（挂在需求 / 项目 / 问题单页面） ───────── */
+.sf-docs.sd-dochost { display:flex; flex-direction:column; min-width:0 }
+.sf-docs.sd-dochost>.sd-panel { flex:1 }
+@media (min-width:901px) {
+  .sf-docs.sd-dochost { height:100%; min-height:0 }
+  .sf-docs.sd-dochost>.sd-panel { min-height:0 }
+}
+.sf-docs button.sd-back { flex:none; gap:2px; min-height:28px; padding:2px 9px 2px 5px; font-size:12px; font-weight:600; color:var(--accent); border-color:var(--line); background:var(--surface) }
+.sf-docs button.sd-back svg { width:14px; height:14px; stroke-width:2.2 }
+.sf-docs .sd-own { overflow:hidden; color:var(--muted); font-size:12px; line-height:1.4; white-space:nowrap; text-overflow:ellipsis }
+
+.sf-docs.sd-sidehost { display:flex; flex-direction:column; min-width:0 }
+.sf-docs.sd-sidehost>.sd-side { flex:1 }
+@media (min-width:901px) { .sf-docs.sd-sidehost { height:100%; min-height:0 } }
+.sf-docs .sd-side-vlabel { display:none }
+.sf-docs[data-side=off] .sd-side-head { padding:4px 3px; align-items:stretch }
+.sf-docs[data-side=off] button.sd-side-toggle { flex-direction:column; justify-content:flex-start; gap:8px; padding:6px 3px; min-height:120px }
+.sf-docs[data-side=off] .sd-side-vlabel { display:block; writing-mode:vertical-rl; color:var(--muted); font-size:12px; font-weight:500; letter-spacing:2px }
+.sf-docs[data-side=off] button.sd-side-toggle:hover .sd-side-vlabel { color:var(--deep) }
+@media (max-width:900px) {
+  .sf-docs[data-side=off] .sd-side-head { flex-direction:row }
+  .sf-docs[data-side=off] button.sd-side-toggle { flex:1; flex-direction:row; justify-content:center; min-height:32px }
+  .sf-docs[data-side=off] .sd-side-vlabel { writing-mode:horizontal-tb; letter-spacing:0 }
+  .sf-docs .sd-side-toggle svg { transform:rotate(90deg) }
+  .sf-docs[data-side=off] .sd-side-toggle svg { transform:rotate(-90deg) }
+}
+
+.sf-docs.sd-cardhost { display:flex; flex-direction:column; gap:7px }
+.sf-docs .sd-cards-head { display:flex; align-items:center; justify-content:space-between; gap:8px; min-height:28px; padding-bottom:4px; border-bottom:1px solid var(--line) }
+.sf-docs .sd-cards-head h3 { display:flex; align-items:baseline; flex-wrap:wrap; gap:2px 8px; margin:0; font-size:14px }
+.sf-docs .sd-cards-head h3 small { font-weight:400 }
+.sf-docs button.sd-cards-new { flex:none; min-height:28px; padding:2px 10px 2px 7px; gap:4px; font-size:12px }
+.sf-docs button.sd-cards-new svg { width:14px; height:14px; stroke-width:2.2 }
+.sf-docs .sd-cards-sub { margin-top:2px; color:var(--muted); font-size:12px; font-weight:600 }
+.sf-docs.sd-cardhost .sd-cards { grid-template-columns:repeat(auto-fill,minmax(210px,1fr)); gap:6px }
+.sf-docs.sd-cardhost .sd-card-sum { -webkit-line-clamp:2; min-height:calc(1.55em*2) }

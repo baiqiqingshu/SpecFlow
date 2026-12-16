@@ -1,3 +1,5 @@
+import {codeTitle} from './ui.mjs'
+
 const results = {passed:'通过', failed:'失败', blocked:'阻塞'}
 const types = {project:'项目', ir:'IR', sr:'SR', ar:'AR', case:'用例', group:'分组'}
 const limit = 8 * 1024 * 1024
@@ -204,8 +206,8 @@ export function render(el,ctx) {
   function row(t,depth=0,anc=[]) {
     const runs = history(t), count = files(t).length
     const g = groupOf(t)
-    const records = runs.map(r=>`<tr class="sc-run" hidden><td colspan="2">${safe(name(r))}</td><td><span class="sc-tag" data-result="${safe(r.result)}">${safe(results[r.result] || r.result)}</span></td><td class="sc-proof">${safe(r.evidence || '—')}</td><td>${copy(r)}</td></tr>`).join('')
-    return `<tr data-case="${safe(t.code)}" data-group="${safe(g?.code || '')}" data-anc="${safe(anc.join(' '))}" ${readonly?'':`draggable="true" data-drag="${safe(t.code)}"`}><td style="--d:${depth}" class="sc-indent">${button('show',name(t),t,'','sc-link')}${warn(t)}${t.parentCase ? `<small>上级 · ${safe(t.parentCase)}</small>` : ''}</td>
+    const records = runs.map(r=>`<tr class="sc-run" hidden><td colspan="2">${codeTitle(r.code,r.title)}</td><td><span class="sc-tag" data-result="${safe(r.result)}">${safe(results[r.result] || r.result)}</span></td><td class="sc-proof">${safe(r.evidence || '—')}</td><td>${copy(r)}</td></tr>`).join('')
+    return `<tr data-case="${safe(t.code)}" data-group="${safe(g?.code || '')}" data-anc="${safe(anc.join(' '))}" ${readonly?'':`draggable="true" data-drag="${safe(t.code)}"`}><td style="--d:${depth}" class="sc-indent"><button type="button" data-action="show" data-code="${safe(t.code)}" class="sc-link" title="查看用例详情">${codeTitle(t.code,t.title)}</button>${warn(t)}${t.parentCase ? `<small>上级 · ${safe(t.parentCase)}</small>` : ''}</td>
       <td>${safe(g ? gpath(g) : '—')}</td><td>${safe(t.module || '—')}</td><td>${safe(list(t.acIds).join('、') || '—')}</td>
       <td>${button('history',`执行 ${runs.length} 条`,t,'','',!runs.length,'aria-expanded="false"')}</td>
       <td><div class="sc-tools">${button('example',count ? `示例 · ${count} 附件` : '示例',t,'doc')}${controls(t,true)}${readonly?'':moreBtn(t)}</div></td></tr>${records}`
@@ -214,7 +216,7 @@ export function render(el,ctx) {
     const r = rollup(g), open = !folded.has(g.code), hasKids = r.groups + r.cases > 0
     const toggle = hasKids ? button('toggle','',g,open?'minus':'add','sc-toggle sc-gtoggle',false,`aria-expanded="${open}" aria-label="切换 ${safe(g.code)} 下级"`) : '<span class="sc-gtoggle sc-gspacer"></span>'
     const tools = readonly ? '' : button('newsub','子分组',g,'folder','',false,'aria-label="新建子分组" title="新建子分组"') + button('newin','新建用例',g,'add','',false,'aria-label="在此分组新建用例"') + moreBtn(g)
-    return `<tr class="sc-grow" data-gcode="${safe(g.code)}" data-group-row="1" data-anc="${safe(anc.join(' '))}" ${readonly?'':`draggable="true" data-drag="${safe(g.code)}"`}><td colspan="5" style="--d:${depth}" class="sc-indent">${toggle}<button type="button" class="sc-gname" data-action="node" data-code="${safe(g.code)}" title="查看分组，拖动可移动到其他分组">${icon('folder')}<b>${safe(g.title || '未命名')}</b><small>${safe(g.code)}</small></button><small class="sc-rollup">${r.groups} 子分组 · ${r.cases} 用例</small></td><td><div class="sc-tools">${tools}</div></td></tr>`
+    return `<tr class="sc-grow" data-gcode="${safe(g.code)}" data-group-row="1" data-anc="${safe(anc.join(' '))}" ${readonly?'':`draggable="true" data-drag="${safe(g.code)}"`}><td colspan="5" style="--d:${depth}" class="sc-indent">${toggle}<button type="button" class="sc-gname" data-action="node" data-code="${safe(g.code)}" title="查看分组，拖动可移动到其他分组">${icon('folder')}${codeTitle(g.code,g.title || '未命名')}</button><small class="sc-rollup">${r.groups} 子分组 · ${r.cases} 用例</small></td><td><div class="sc-tools">${tools}</div></td></tr>`
   }
   function tableRows(a) {
     const out = []
@@ -232,7 +234,7 @@ export function render(el,ctx) {
     const tags = ac.map(c=>`<span class="sc-tag ${covered.has(c.code)?'':'sc-gap'}" title="${safe(c.title)}">${safe(c.code)} · ${covered.has(c.code)?'已覆盖':'未覆盖'}</span>`).join('')
     const groups = groupsOf(a)
     return `<details class="sc-panel" data-ar="${safe(a.code)}" ${!target || owner(target)===a ? 'open' : ''}>
-      <summary>${safe(name(a))}<small>${tests.length} 用例${groups.length ? ` · ${groups.length} 分组` : ''} · AC ${count}/${ac.length}</small></summary>
+      <summary><span class="sc-sum">${codeTitle(a.code,a.title)}<small class="sc-stat">${tests.length} 用例${groups.length ? ` · ${groups.length} 分组` : ''} · AC ${count}/${ac.length}</small></span></summary>
       <div class="sc-tools sc-actions">${tags || '<small>暂无验收条件</small>'}<span class="sc-fill"></span>${button('map','树中定位',a,'tree','',!irOf(a) && scope?.type!=='project')}${button('docs','需求文档',a,'doc')}${button('newgroup','新增分组',a,'folder','',readonly)}${create(a)}</div>
       ${tests.length || groups.length ? `<div class="sc-scroll" tabindex="0" role="region" aria-label="${safe(a.code)} 用例"><table><thead><tr><th>用例 / 标题</th><th>分组</th><th>模块</th><th>覆盖 AC</th><th>执行记录</th><th>操作</th></tr></thead><tbody>${tableRows(a)}</tbody></table></div>` : empty('尚未添加用例')}
     </details>`
@@ -249,6 +251,7 @@ export function render(el,ctx) {
   }
 
   const rollupText = g => { const r = rollup(g); return `${r.groups} 子分组 · ${r.cases} 用例` }
+  const nodeTip = x => `${name(x)} · ${x.type === 'case' ? '查看用例详情，可拖动到分组' : x.type === 'group' ? '查看分组，双击重命名，可拖动到其他分组' : '查看需求摘要，双击展开或折叠'}`
   function buildLi(x,kids) {
     const isAR = x.type === 'ar', test = x.type === 'case', isGroup = x.type === 'group'
     const li = document.createElement('li')
@@ -256,13 +259,12 @@ export function render(el,ctx) {
     const toggle = kids ? button('toggle','',x,open?'minus':'add','sc-toggle',false,`aria-expanded="${open}" aria-label="切换 ${safe(x.code)} 下级"`) : ''
     const count = test ? files(x).length : 0
     const info = isAR ? `${stats.get(x).tests.length} 用例` : isGroup ? rollupText(x) : test ? `${history(x).length} 次执行${count ? ` · ${count} 附件` : ''}` : `${kids} 下级`
-    const label = test ? '查看用例详情，可拖动到分组' : isGroup ? '查看分组，双击重命名，可拖动到其他分组' : '查看需求摘要，双击展开或折叠'
     const quick = readonly ? '' : isAR
       ? button('new','',x,'add','sc-quick',false,'aria-label="新建用例" title="新建用例"') + button('newgroup','',x,'folder','sc-quick sc-quick2',false,'aria-label="新增分组" title="新增分组"')
       : isGroup ? `<span class="sc-ops">${button('newsub','',x,'folder','sc-op',false,'aria-label="新建子分组" title="新建子分组"')}${button('newin','',x,'add','sc-op',false,'aria-label="在此分组新建用例" title="在此分组新建用例"')}${moreBtn(x,'sc-op')}</span>`
       : test ? `<span class="sc-ops">${moreBtn(x,'sc-op')}</span>` : ''
-    li.innerHTML = `<div class="sc-node" data-kind="${x.type}" data-owner="${safe(isAR ? x.code : x.parent)}"><button type="button" class="sc-title" data-action="node" data-code="${safe(x.code)}" title="${safe(name(x))} · ${label}" ${(test || isGroup) && !readonly ? `draggable="true" data-drag="${safe(x.code)}"` : ''}>
-      <small><b>${types[x.type]}</b>${safe(x.code)}</small><strong>${safe(x.title || '未命名')}</strong><small>${info}${warn(x)}</small></button>
+    li.innerHTML = `<div class="sc-node" data-kind="${x.type}" data-owner="${safe(isAR ? x.code : x.parent)}"><button type="button" class="sc-title" data-action="node" data-code="${safe(x.code)}" title="${safe(nodeTip(x))}" ${(test || isGroup) && !readonly ? `draggable="true" data-drag="${safe(x.code)}"` : ''}>
+      ${codeTitle(x.code,x.title || '未命名',{pre:`<b>${types[x.type]}</b>`})}<small class="sc-info">${info}${warn(x)}</small></button>
       ${quick}${toggle}</div>`
     return li
   }
@@ -566,7 +568,9 @@ export function render(el,ctx) {
       const err = writer.error
       if (!err) return
       writer.error = null
-      ctx.toast(`${err.message}，已还原`)
+      // 页面（web/ 每次请求从磁盘读取）比仍在运行的后台进程新时，旧后台会拒绝新功能（如 0.5.x 拒绝分组嵌套），这里直接提示重启
+      const stale = /不支持嵌套/.test(err.message) ? '。后台服务版本旧于页面，请重启 SpecFlow 服务后重试' : ''
+      ctx.toast(`${err.message}，已还原${stale}`)
       try { Object.assign(sr,await ctx.api('state')) } catch {}
       if (root.isConnected && sr === s) { reindex(); fillBody(true); refreshHead(); refreshSide() }
     })
@@ -609,12 +613,21 @@ export function render(el,ctx) {
     const type = moved?.type || x.type
     commit(()=>{ const id = idOf(code); return id && {op:'upsert',item:{id,type,group:to}} })
   }
+  // 已占用编号（与后端一致：大小写不敏感、全仓唯一）：已加载条目 + 仓库里已存在但未能加载的用例/分组文件。
+  // 只看已加载条目时，新编号可能撞上「编号已存在 / 拒绝覆盖已有文件」，乐观插入的节点会在保存失败后被还原（闪一下就消失）。
+  function takenCodes() {
+    const taken = new Set([...index.keys()].map(c=>c.normalize().toUpperCase()))
+    for (const p of Object.keys(s.files || {})) {
+      const m = /\/cases\/(?:groups\/)?([^/]+)\.json$/.exec(p)
+      if (m) taken.add(m[1].normalize().toUpperCase())
+    }
+    return taken
+  }
   function nextCaseCode() {
     let max = 0, width = 3
-    const taken = new Set()
-    for (const x of index.values()) {
-      taken.add(x.code.normalize().toUpperCase())
-      const m = x.type === 'case' && /^TC-(\d+)$/i.exec(x.code)
+    const taken = takenCodes()
+    for (const c of taken) {
+      const m = /^TC-(\d+)$/.exec(c)
       if (m) { max = Math.max(max,+m[1]); width = Math.max(width,m[1].length) }
     }
     let n = max + 1, code
@@ -644,7 +657,7 @@ export function render(el,ctx) {
     reindex()
     showNew(index.get(code),a)
     commit(()=>({op:'upsert',item:{type:'group',code,title,parent:a.code,...(up ? {group:up} : {})}}))
-    if (tree) startRename(code)
+    if (tree) { refreshSide(); startRename(code) }
     else setPanel({kind:'group',code})
   }
   function addCase(a,groupCode='') {
@@ -656,13 +669,28 @@ export function render(el,ctx) {
     setPanel({kind:'view',code})
     commit(()=>({op:'upsert',item:{type:'case',code,title:'新用例',parent:a.code,group,steps:'待补充',expected:'待补充'}}))
   }
-  function renameGroup(g,title) {
+  // 侧栏当前内容是否引用了该分组（标题 / 子分组列表 / 分组树 / 用例所在分组路径）
+  function sideMentions(code) {
+    const side = root.querySelector('.sc-side')
+    if (!panel || !side || side.hidden) return false
+    if (side.querySelector(`[data-copy-text="${CSS.escape(code)}"]`)) return true
+    if (panel.kind === 'view') for (let x = groupOf(index.get(panel.code)); x; x = gUp.get(x)) if (x.code === code) return true
+    return false
+  }
+  // inline：来自思维导图的内联编辑。只原地替换该节点的编号/标题，不重绘整棵树——
+  // 失焦保存时若整树重绘，按下鼠标的那个按钮（如刚建分组上的「子分组」）会被替换，随后的 click 丢失，看起来就是“闪一下没反应”
+  function renameGroup(g,title,inline=false) {
     const code = g.code
     if (title === index.get(code)?.title) return
     patchLocal(code,{title})
     reindex()
-    fillBody(true)
-    refreshSide()
+    const node = inline && tree ? locations.get(code) : null, x = index.get(code)
+    const ct = node?.isConnected && x ? node.querySelector('.sf-ct') : null
+    if (ct) {
+      ct.outerHTML = codeTitle(x.code,x.title || '未命名',{pre:`<b>${types[x.type]}</b>`})
+      node.title = nodeTip(x)
+    } else fillBody(true)
+    if (!ct || sideMentions(code)) refreshSide()
     commit(()=>{ const id = idOf(code); return id && {op:'upsert',item:{id,type:'group',title}} })
   }
   function startRename(code) {
@@ -685,8 +713,9 @@ export function render(el,ctx) {
       const v = input.value.trim()
       const focused = document.activeElement === input
       input.remove()
-      if (focused) title.focus({preventScroll:true})
-      if (save && v && index.get(code)) renameGroup(index.get(code),v)
+      // 先保存再还焦点：思维导图里原地改名，节点仍在；侧栏/表格若重绘，则取重绘后的节点，避免焦点落到 body
+      if (save && v && index.get(code)) renameGroup(index.get(code),v,true)
+      if (focused) locations.get(code)?.focus({preventScroll:true})
     }
     input.onkeydown = e => {
       e.stopPropagation()
@@ -900,14 +929,15 @@ export function render(el,ctx) {
     update()
   }
   function nextGroupCode() {
+    const taken = takenCodes()
     let max = 0
-    for (const x of index.values()) {
-      const m = x.type === 'group' && /^G(\d+)$/i.exec(x.code)
+    for (const c of taken) {
+      const m = /^G(\d+)$/.exec(c)
       if (m) max = Math.max(max,+m[1])
     }
-    let code = `G${max + 1}`, n = max + 1
-    while (index.has(code)) code = `G${++n}`
-    return code
+    let n = max + 1
+    while (taken.has(`G${n}`)) n++
+    return `G${n}`
   }
   function caseFormHtml(a,t,parentCase,presetGroup) {
     const {tests,ac} = stats.get(a)
@@ -1021,8 +1051,8 @@ export function render(el,ctx) {
       const runs = history(t)
       const moveSelect = readonly ? '' : `<label class="sc-move">移动分组<select data-move="${safe(t.code)}">${option('','未分组',g?.code || '')}${gOptions(a,g?.code || '')}</select></label>${button('moveto','移动到…',t,'folder','sc-moveto')}`
       const runRows = runs.length ? `<table class="sc-runs"><thead><tr><th>执行</th><th>结果</th><th>证据</th></tr></thead><tbody>${runs.map(r=>
-        `<tr><td>${safe(name(r))}</td><td><span class="sc-tag" data-result="${safe(r.result)}">${safe(results[r.result] || r.result)}</span></td><td class="sc-proof">${safe(r.evidence || '—')}</td></tr>`).join('')}</tbody></table>` : '<small>暂无执行记录</small>'
-      side.innerHTML = `<header class="sc-tools"><h2>${safe(name(t))}</h2><span class="sc-fill"></span>${closeBtn}</header>
+        `<tr><td>${codeTitle(r.code,r.title)}</td><td><span class="sc-tag" data-result="${safe(r.result)}">${safe(results[r.result] || r.result)}</span></td><td class="sc-proof">${safe(r.evidence || '—')}</td></tr>`).join('')}</tbody></table>` : '<small>暂无执行记录</small>'
+      side.innerHTML = `<header class="sc-tools"><h2>${codeTitle(t.code,t.title)}</h2><span class="sc-fill"></span>${closeBtn}</header>
         <div class="sc-body">
           <div class="sc-tools"><span class="sc-tag">${safe(t.status || '无状态')}</span><span class="sc-tag">${safe(t.module || '未设模块')}</span>${warn(t)}</div>
           ${text('所属 AR',name(a))}
@@ -1059,12 +1089,12 @@ export function render(el,ctx) {
       const gs = isAR ? groupsOf(x) : []
       const kids = below(x).filter(c=>c.type !== 'run')
       const tags = isAR ? st.ac.map(c=>`<span class="sc-tag ${st.covered.has(c.code)?'':'sc-gap'}" title="${safe(c.title)}">${safe(c.code)} · ${st.covered.has(c.code)?'已覆盖':'未覆盖'}</span>`).join(' ') : ''
-      side.innerHTML = `<header class="sc-tools"><h2>${safe(name(x))}</h2><span class="sc-fill"></span>${closeBtn}</header>
+      side.innerHTML = `<header class="sc-tools"><h2>${codeTitle(x.code,x.title)}</h2><span class="sc-fill"></span>${closeBtn}</header>
         <div class="sc-body">
           <div class="sc-tools"><span class="sc-tag">${types[x.type]}</span>${x.status ? `<span class="sc-tag">${safe(x.status)}</span>` : ''}${isAR ? `<span class="sc-tag">${st.tests.length} 用例</span><span class="sc-tag">${gs.length} 分组</span><span class="sc-tag">AC ${st.count}/${st.ac.length}</span>` : `<span class="sc-tag">${kids.length} 下级</span>`}</div>
           ${isAR ? text('需求摘要',doc.length > 360 ? doc.slice(0,360) + '…' : doc) : ''}
           ${isAR ? `<section><h3>验收条件</h3>${tags || '<small>暂无验收条件</small>'}</section>` : ''}
-          ${isAR && gs.length ? `<section><h3>分组</h3>${groupTree(x).map(({g,depth})=>`<div class="sc-file" style="padding-left:${depth*16}px">${icon('folder')}<span>${safe(name(g))}</span><small>${rollupText(g)}</small></div>`).join('')}</section>` : ''}
+          ${isAR && gs.length ? `<section><h3>分组</h3>${groupTree(x).map(({g,depth})=>`<div class="sc-file" style="padding-left:${depth*16}px">${icon('folder')}${codeTitle(g.code,g.title || '未命名')}<small>${rollupText(g)}</small></div>`).join('')}</section>` : ''}
           <div class="sc-tools sc-side-actions">
             ${button('enter',x.type === 'project' ? '进入项目' : '进入需求',x,'doc','sc-primary')}
             ${isAR ? button('newgroup','加分组',x,'folder','',readonly) + button('new','加用例',x,'add','',readonly) + button('docs','需求文档',x,'doc') + button('locate','定位表格',x,'table') : ''}
@@ -1096,12 +1126,12 @@ export function render(el,ctx) {
       if (!a || !g) { side.hidden = true; side.innerHTML=''; wireSideGrip(side); return }
       const members = casesIn(g), subs = subgroups(g)
       const upNow = gUp.get(g)?.code || ''
-      side.innerHTML = `<form><header class="sc-tools"><h2>${safe(`分组 · ${name(g)}`)}</h2><span class="sc-fill"></span>${closeBtn}</header>
+      side.innerHTML = `<form><header class="sc-tools"><h2>${codeTitle(g.code,g.title || '未命名',{pre:'<b>分组</b>'})}</h2><span class="sc-fill"></span>${closeBtn}</header>
         <div class="sc-body">
           ${field('分组名称','title',g.title,0,true)}
           ${readonly ? '' : `<label>上级分组<select name="group">${option('','（AR 顶层）',upNow)}${gOptions(a,upNow,g)}</select></label>`}
-          <section><h3>子分组（${subs.length}）</h3>${subs.length ? subs.map(x=>`<div class="sc-file">${icon('folder')}<span>${safe(name(x))}</span><small>${rollupText(x)}</small></div>`).join('') : '<small>暂无子分组</small>'}</section>
-          <section><h3>组内用例（${members.length}）</h3>${members.length ? members.map(x=>`<div class="sc-file">${icon('doc')}<span>${safe(name(x))}</span></div>`).join('') : '<small>暂无用例，可拖动用例到分组节点或在用例详情中选择分组</small>'}</section>
+          <section><h3>子分组（${subs.length}）</h3>${subs.length ? subs.map(x=>`<div class="sc-file">${icon('folder')}${codeTitle(x.code,x.title || '未命名')}<small>${rollupText(x)}</small></div>`).join('') : '<small>暂无子分组</small>'}</section>
+          <section><h3>组内用例（${members.length}）</h3>${members.length ? members.map(x=>`<div class="sc-file">${icon('doc')}${codeTitle(x.code,x.title)}</div>`).join('') : '<small>暂无用例，可拖动用例到分组节点或在用例详情中选择分组</small>'}</section>
         </div>
         <footer class="sc-tools"><div role="alert"></div>
           ${readonly ? '' : button('newsub','新建子分组',g,'folder') + button('newin','新建组内用例',g,'add') + button('delgroup','删除分组',g,'trash','sc-danger')}

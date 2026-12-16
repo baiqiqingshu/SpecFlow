@@ -12,8 +12,8 @@ description: Use when 用户要求使用 SpecFlow、/sf 或按项目与 AR 编�
 - IR：`requirements/<IR>/ir.json`；SR：`requirements/<IR>/<SR>/sr.json`。
 - AR 根目录：`requirements/<IR>/<SR>/<AR>/`。其下为 `ar.json`、`requirement.md`、`design.md`、`delivery.md`（规范变更写入交付说明）、`cases/<case>.json`、`cases/groups/<group>.json`（分组可嵌套：group.group 为同一 AR 下的上级分组编号，case.group 可指向任意层级分组）、`verification/<run>.json`。各占位符为对应编号；run.parent 指向 case，但验证文件不放在用例目录中。
 - 项目规范：`projects/<code>/spec/*.md`，新建项目包含 4 篇：`index.md`（项目总览）、`architecture.md`（架构与数据库）、`features.md`（功能与业务规则）、`evolution.md`（演进与技术债）；历史文档 rules/debt/database/business-rules/examples/cases 若存在仍可读写，不再新建。
-- 问题单：`issues/<ISS>/issue.json`，6 篇文档 `phenomenon.md`（问题现象）、`cause.md`（问题原因）、`solution.md`（处理方案）、`test-steps.md`（测试步骤）、`delivery-report.md`（交付实施报告）、`update-report.md`（项目文档与用例更新报告）；历史 plan/delivery/cases-delta 若存在仍可读。`node cli.mjs context <问题单编号>` 返回这些文档（documents）与关联项目的 spec。
-- 静态资源：`assets/<rel>` 位于所有者目录（项目为 `projects/<code>/spec/assets/`，AR 与问题单为其目录下 `assets/`）。同所有者文档用 `assets/<rel>` 引用，跨所有者用仓库根相对完整路径引用。仅 AR 可通过 projectIds 关联项目，IR、SR、case、run 均不设置关联，不从上级继承。
+- 问题单：`issues/<ISS>/issue.json`，字段 `projectIds`（关联项目编号）与 `reqIds`（关联需求 IR/SR/AR 编号，须已存在），问题单之间无层级（旧 `group` 字段仅兼容保留，不再使用）；6 篇文档 `phenomenon.md`（问题现象）、`cause.md`（问题原因）、`solution.md`（处理方案）、`test-steps.md`（测试步骤）、`delivery-report.md`（交付实施报告）、`update-report.md`（项目文档与用例更新报告）；历史 plan/delivery/cases-delta 若存在仍可读。`node cli.mjs context <问题单编号>` 返回这些文档（documents）、links（直接关联的项目与需求）、关联需求展开后的 AR（requirements：reqIds 中的 AR 及 IR/SR 下全部 AR，含其文档与验收覆盖），以及 projectIds ∪ 这些 AR 的 projectIds 对应项目的 spec。
+- 静态资源：`assets/<rel>` 位于所有者目录（项目为 `projects/<code>/spec/assets/`，AR 与问题单为其目录下 `assets/`）。同所有者文档用 `assets/<rel>` 引用，跨所有者用仓库根相对完整路径引用。仅 AR 与问题单可通过 projectIds 关联项目（问题单另可用 reqIds 关联需求），IR、SR、case、run 均不设置关联，不从上级继承。
 - 个人提示词平铺 `users/<user>/<name>-uuid.md`，uuid 由系统生成，不加子目录，不枚举。
 - 写前确认 CLI 支持这些路径与关联限制；不兼容或无法确认时停止写入并报告，不尝试旧路径，不直接写文件。
 
