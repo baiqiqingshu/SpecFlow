@@ -78,7 +78,101 @@ function setGuard(fn) {
   if (guard) window.addEventListener('beforeunload',beforeLeave)
   else window.removeEventListener('beforeunload',beforeLeave)
 }
+const orderRank = new Map(['project','ir','sr','ar','group','case','run','issue','igroup'].map((t,i)=>[t,i]))
+const docFront = /^\uFEFF?---\r?\n(?:[^\n]*\n)*?---[ \t]*(?:\r?\n|$)/
+let chain = Promise.resolve(), pending = 0, recovering = false, syncTimer, syncTries = 0, filesDirty = false
+const dirtyCodes = new Map()
+function enqueue(data) {
+  pending++
+  const p = chain.then(async ()=>{
+    try {
+      const res = await api('mutate',{...data,head:s.head})
+      if (res?.head) s.head = res.head
+      touched(data,res)
+      return res
+    } finally { pending-- }
+  })
+  chain = p.then(()=>{},()=>{})
+  return p
+}
+function touched(data,res) {
+  if (!res?.paths?.length) return
+  s.stale = true
+  const stamp = `${res.head.slice(0,7)} ${new Date().toISOString().slice(0,10)}`
+  const what = `SpecFlow: ${data.op} ${res.items?.[0]?.code ?? ''}`.trim()
+  s.log = [`${stamp} ${what}`,...(s.log || [])].slice(0,20)
+  if (typeof s.unpushed === 'number') {
+    s.unpushed++
+    s.ahead = [`${res.head.slice(0,7)} ${what}`,...(s.ahead || [])].slice(0,10)
+  }
+  updateUnpushed()
+}
+function localDoc(old,path,text) {
+  const now = new Date().toISOString()
+  let head = old?.match(docFront)?.[0]
+  if (!head) return `---\nspecflow: 1\npath: ${JSON.stringify(path)}\ncreatedBy: ${JSON.stringify(s.user)}\ncreatedAt: "${now}"\nupdatedBy: ${JSON.stringify(s.user)}\nupdatedAt: "${now}"\n---\n${text}`
+  head = head.replace(/^updatedAt:.*$/m,`updatedAt: "${now}"`).replace(/^updatedBy:.*$/m,`updatedBy: ${JSON.stringify(s.user)}`)
+  return head + text
+}
+function merge(data,res,items=true) {
+  if (!res) return
+  if (data.op === 'doc' && s.files) s.files[data.path] = localDoc(s.files[data.path],data.path,data.text)
+  if (data.op === 'asset' && res.updatedRefs || data.op === 'upsert' && !data.item?.id && ['project','ar','issue'].includes(res.item?.type)) { filesDirty = true; syncTries = 0; scheduleSync() }
+  if (!items) return
+  if (data.op === 'delete') {
+    const gone = new Set([data.code])
+    const target = s.items.find(x=>x.code === data.code)
+    if (target?.type === 'case') for (const x of s.items) if (x.type === 'run' && x.parent === data.code) gone.add(x.code)
+    s.items = s.items.filter(x=>!gone.has(x.code))
+  }
+  const got = new Map((res.items || []).map(x=>[x.code,x]))
+  if (!got.size) return
+  const known = new Set()
+  s.items = s.items.map(x=>{
+    const g = got.get(x.code)
+    if (!g) return x
+    known.add(x.code)
+    return dirtyCodes.get(x.code) ? {...x,id:g.id,path:g.path,createdAt:g.createdAt,createdBy:g.createdBy,updatedAt:g.updatedAt,updatedBy:g.updatedBy} : g
+  })
+  const fresh = [...got.values()].filter(x=>!known.has(x.code))
+  if (fresh.length) s.items = [...s.items,...fresh].sort((a,b)=>(orderRank.get(a.type)-orderRank.get(b.type)) || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
+}
+function scheduleSync() {
+  clearTimeout(syncTimer)
+  syncTimer = setTimeout(syncMeta,300)
+}
+async function syncMeta() {
+  if (pending) return scheduleSync()
+  const mine = s
+  try {
+    const n = await api('state')
+    if (s !== mine) return
+    if (pending || n.head !== s.head) { if (++syncTries < 4) scheduleSync(); return }
+    for (const k of ['log','diff','dirty','unpushed','unpushedAll','ahead','branches']) s[k] = n[k]
+    if (filesDirty) s.files = n.files
+    s.stale = false
+    updateUnpushed()
+    const busy = /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName) || view.querySelector('.sd-st,dialog[open]')
+    if (!busy && (page === 'git' || filesDirty && ['docs','templates','knowledge'].includes(page))) render()
+    filesDirty = false
+  } catch {}
+}
+function optimistic(data) {
+  if (data.op !== 'upsert' || data.uploads?.length || !data.item?.id) return null
+  const old = s.items.find(x=>x.id === data.item.id)
+  if (!old) return null
+  const next = {...old,...data.item}
+  if (next.type === 'case') next.attachments = old.attachments
+  s.items = s.items.map(x=>x === old ? next : x)
+  return ()=>{ s.items = s.items.map(x=>x.code === old.code ? old : x) }
+}
+async function recover() {
+  if (recovering) return
+  recovering = true
+  try { await chain; await refresh() } catch {} finally { recovering = false }
+}
 async function refresh(source) {
+  await chain
   const next = await api('state')
   if (source && !source.isConnected) return
   if (s?.root !== next.root) code = path = undefined
@@ -111,6 +205,7 @@ function go(next,selected=code,file) {
   code = selected
   path = file
   render()
+  if (page === 'git' && s.stale) { syncTries = 0; syncMeta() }
   window.scrollTo(0,0)
   const target = view.querySelector('.en-layout>.en-stack') || view
   target.tabIndex = -1
@@ -133,14 +228,31 @@ function render() {
   updateSyncMaster()
   const current = $('nav').querySelector('[aria-current]')
   if ($('nav').scrollWidth > $('nav').clientWidth) current?.scrollIntoView({block:'nearest',inline:'nearest'})
-  const snapshot = s
   const el = document.createElement('div')
-  const save = async data => {
-    if (!snapshot.writable || snapshot !== s || !el.isConnected) throw Error('工作区只读或已变化，请刷新后重试')
-    await api('mutate',{...data,head:snapshot.head})
-    if (el.isConnected) await refresh(el)
+  const repaint = opts => { if (opts?.render !== false && el.isConnected && view.firstChild === el) render() }
+  const save = async (data,opts) => {
+    if (!s.writable) throw Error('工作区只读或已变化，请刷新后重试')
+    const undo = optimistic(data)
+    if (undo) {
+      const code = data.item.code
+      dirtyCodes.set(code,(dirtyCodes.get(code) || 0)+1)
+      repaint(opts)
+      enqueue(data).then(res=>merge(data,res),err=>{ undo(); toast(`${err.message}，已还原`); recover() })
+        .finally(()=>{ const n = dirtyCodes.get(code)-1; if (n) dirtyCodes.set(code,n); else dirtyCodes.delete(code) })
+      return
+    }
+    const res = await enqueue(data)
+    merge(data,res)
+    repaint(opts)
+    return res
   }
-  const ctx = {s,page,code,path,go,api,save,copy,esc,toast,setGuard(fn) { if (el.isConnected) setGuard(fn) }}
+  const mutate = async data => {
+    if (!s.writable) throw Error('工作区只读或已变化，请刷新后重试')
+    const res = await enqueue(data)
+    merge(data,res,false)
+    return res
+  }
+  const ctx = {s,page,code,path,go,api,save,mutate,copy,esc,toast,setGuard(fn) { if (el.isConnected) setGuard(fn) }}
   setGuard(null)
   view.replaceChildren(el)
   if (['home','projects','needs'].includes(page)) entities(el,ctx)

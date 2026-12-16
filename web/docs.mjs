@@ -4,6 +4,14 @@ import {states} from './entities.mjs'
 
 const folds = new Map()
 let pendingEdit = null
+let lastQuery = '', lastActive = '', refocus = false, searchKey = null
+const lowCache = new Map()
+const reEsc = x => x.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')
+function markText(text, terms, esc) {
+  if (!terms.length) return esc(text)
+  const re = new RegExp('('+[...terms].sort((a,b) => b.length-a.length).map(reEsc).join('|')+')','gi')
+  return String(text).split(re).map((x,i) => i % 2 ? `<mark>${esc(x)}</mark>` : esc(x)).join('')
+}
 const SIDE_KEY = 'specflow-side-off'
 const stateFlows = {
   draft:['interview','refine'], analyzing:['refine','spec-check','design','ppt','cases'],
@@ -146,7 +154,7 @@ export function render(el, ctx) {
   el.replaceChildren(root)
   const title = templates ? '文档模板' : knowledge ? '项目知识' : '文档目录'
   const picker = knowledge && project ? `<select aria-label="选择项目">${projects.map(x => `<option value="${esc(x.code)}" ${x === project?'selected':''}>${esc(x.title)} · ${esc(x.code)}</option>`).join('')}</select>` : ''
-  root.innerHTML = `<aside class="sd-tree" aria-label="${title}"><div class="sd-tree-head"><strong>${title}</strong><small>${paths.size} 项</small>${picker}<label class="sd-sort">排序<select aria-label="文档排序"><option value="name">按名称</option><option value="updated" ${treeSort==='updated'?'selected':''}>按更新时间↓</option><option value="created" ${treeSort==='created'?'selected':''}>按创建时间↓</option></select></label></div><div class="sd-entries"></div></aside><section class="sd-panel"></section>`
+  root.innerHTML = `<aside class="sd-tree" aria-label="${title}"><div class="sd-tree-head"><strong>${title}</strong><small>${paths.size} 项</small>${picker}<label class="sd-sort">排序<select aria-label="文档排序"><option value="name">按名称</option><option value="updated" ${treeSort==='updated'?'selected':''}>按更新时间↓</option><option value="created" ${treeSort==='created'?'selected':''}>按创建时间↓</option></select></label></div><div class="sd-search"><input type="search" autocomplete="off" spellcheck="false" placeholder="搜索文档名、路径、需求、正文  (Ctrl+K)" aria-label="搜索文档目录" title="Ctrl+K 或 / 聚焦；↑↓ 选择，回车打开，Esc 清空"></div><div class="sd-entries" aria-label="文档目录"></div></aside><section class="sd-panel"></section>`
   const tree = root.querySelector('.sd-entries'), panel = root.lastElementChild
   const treeBox = root.querySelector('.sd-tree')
   const savedTreeW = +localStorage.getItem(TREE_KEY)
@@ -184,7 +192,7 @@ export function render(el, ctx) {
       treeBox.style.width = ''
     })
   })()
-  let assetHost = null
+  let assetHost = null, hits = null, terms = [], assetHits = [], assetsCache = [], afterAssets = () => {}
   function buildTree() {
     tree.replaceChildren()
     folders.clear()
@@ -195,6 +203,7 @@ export function render(el, ctx) {
       ordered = [...list].sort((a, b) => (rank({text: exists(b) ? files[b] : ''}) - rank({text: exists(a) ? files[a] : ''})) || (a < b ? -1 : a > b ? 1 : 0))
     }
     for (const p of ordered) {
+      if (hits && !hits.has(p)) continue
       let folder = ''
       for (const key of p.split('/').slice(0,-1)) {
         if (!folders.has(folder+key+'/')) row(folder+key,true)
@@ -202,22 +211,33 @@ export function render(el, ctx) {
       }
       row(p,false)
     }
-    if (assetHost) tree.append(assetHost)
+    if (hits) {
+      if (assetHits.length) {
+        const box = document.createElement('div')
+        box.className = 'sd-sres'
+        box.innerHTML = `<div class="sd-a-hint">静态资源 · ${assetHits.length} 项</div>` + assetHits.map(a => `<div class="sd-row"><button type="button" class="sd-item" data-sres="${esc(a.rel)}" title="${esc(a.rel)}">${imgExt.test(a.name) ? icon('image') : icon('file')}<span>${markText(a.name,terms,esc)}<small class="sd-sp">${markText(a.rel,terms,esc)}</small></span></button></div>`).join('')
+        tree.append(box)
+      }
+      if (!hits.size && !assetHits.length) tree.insertAdjacentHTML('beforeend','<div class="sd-empty">无匹配文档</div>')
+    }
+    if (assetHost) { assetHost.hidden = !!hits; tree.append(assetHost) }
   }
   const sep = s.root?.includes('\\') ? '\\' : '/'
   const absolute = p => (s.root || '').replace(/[\\/]+$/,'')+sep+p.replaceAll('/',sep)
   const copy = (p,label) => `<button type="button" data-copy="${esc(p)}" class="sd-icon" title="复制绝对路径：${esc(absolute(p))}" aria-label="复制${esc(label)}的绝对路径" ${s.root?'':'disabled'}>${icon('copy')}</button>`
   const folders = new Map([['',tree]])
+  const ownerDetail = o => `${types[o.type]} · ${o.code}${o.status && states.has(o.status) ? ' · '+states.get(o.status) : ''}`
   function row(p,folder) {
     const parent = folders.get(dir(p))
     const owner = owners.get(p+'/')
     const label = !folder ? filename(p) : owner ? owner.title : groups.get(base(p)) || base(p)
-    const opened = folder && (folds.has(p) ? folds.get(p) : path.startsWith(p+'/') || !dir(p))
+    const hl = x => hits ? markText(x,terms,esc) : esc(x)
+    const opened = folder && (hits ? true : folds.has(p) ? folds.get(p) : path.startsWith(p+'/') || !dir(p))
     const action = folder ? `aria-expanded="${opened}" data-folder="${esc(p)}"` : `data-file="${esc(p)}" ${path === p?'aria-current="page"':''}`
-    const detail = owner ? `${types[owner.type]} · ${owner.code}` : !folder && !exists(p) ? '未创建' : ''
+    const detail = owner ? ownerDetail(owner) : !folder && !exists(p) ? '未创建' : ''
     const entry = document.createElement('div')
     entry.className = 'sd-entry'
-    entry.innerHTML = `<div class="sd-row"><button type="button" class="sd-item" ${action} title="${esc(label)} · ${esc(p)}">${folder ? icon('arrow')+icon('folder') : icon('file')}<span>${esc(label)}${detail ? `<small>${esc(detail)}</small>` : ''}</span></button>${copy(p,label)}</div>`
+    entry.innerHTML = `<div class="sd-row"><button type="button" class="sd-item" ${action} title="${esc(label)} · ${esc(p)}">${folder ? icon('arrow')+icon('folder') : icon('file')}<span>${hl(label)}${detail ? `<small${owner ? ` data-oc="${esc(owner.code)}"` : ''}>${hl(detail)}</small>` : ''}${hits && !folder ? `<small class="sd-sp">${hl(p)}</small>${hits.get(p)?.snip ? `<small class="sd-snip">${hits.get(p).snip}</small>` : ''}` : ''}</span></button>${copy(p,label)}</div>`
     parent.append(entry)
     if (folder) {
       const children = document.createElement('div')
@@ -228,10 +248,126 @@ export function render(el, ctx) {
     }
   }
   const ownerOf = p => owners.get(dir(p)) || owners.get(dir(p).replace(/(?:spec|templates)\/$/,''))
+  const searchBox = treeBox.querySelector('.sd-search input'), countEl = treeBox.querySelector('.sd-tree-head small')
+  function lowOf(p) {
+    const src = files[p]
+    let c = lowCache.get(p)
+    if (!c || c.src !== src) lowCache.set(p,c = {src,low:body(src).toLowerCase(),text:body(src)})
+    return c
+  }
+  function snippet(p) {
+    const {low,text} = lowOf(p)
+    const shown = low.length === text.length ? text : low
+    let at = -1, len = 0
+    for (const w of terms) { const i = low.indexOf(w); if (i >= 0 && (at < 0 || i < at)) { at = i; len = w.length } }
+    if (at < 0) return ''
+    const from = Math.max(0,at-18), to = Math.min(shown.length,at+len+44)
+    return (from ? '…' : '') + markText(shown.slice(from,to).replace(/\s+/g,' '),terms,esc) + (to < shown.length ? '…' : '')
+  }
+  function runSearch(q) {
+    terms = q.toLowerCase().split(/\s+/).filter(Boolean)
+    if (!terms.length) { hits = null; assetHits = []; return }
+    hits = new Map()
+    for (const p of list) {
+      const o = ownerOf(p)
+      const head = [filename(p),base(p),p,o?.code,o?.title].filter(Boolean).join('\n').toLowerCase()
+      const low = exists(p) ? lowOf(p).low : ''
+      let ok = true, inBody = false
+      for (const w of terms) {
+        const inLow = low.includes(w)
+        if (inLow) inBody = true
+        else if (!head.includes(w)) { ok = false; break }
+      }
+      if (ok) hits.set(p,{snip:inBody ? snippet(p) : ''})
+    }
+    assetHits = assetsCache.filter(a => terms.every(w => a.rel.toLowerCase().includes(w)))
+  }
+  const hitButtons = () => [...tree.querySelectorAll('.sd-item[data-file],.sd-item[data-sres]')]
+  function setActive(i, scroll = true) {
+    const all = hitButtons()
+    for (const r of tree.querySelectorAll('.sd-row[data-active]')) { r.removeAttribute('data-active'); r.firstElementChild.removeAttribute('aria-selected') }
+    if (!hits || !all.length) { lastActive = ''; return }
+    const b = all[Math.max(0,Math.min(all.length-1,i))]
+    b.parentElement.dataset.active = '1'
+    b.setAttribute('aria-selected','true')
+    lastActive = b.dataset.file || ''
+    if (scroll) b.scrollIntoView({block:'nearest'})
+  }
+  function applySearch(keepActive) {
+    runSearch(searchBox.value)
+    buildTree()
+    countEl.textContent = hits ? `命中 ${hits.size+assetHits.length} / ${paths.size}` : `${paths.size} 项`
+    const all = hitButtons()
+    const keep = keepActive ? all.findIndex(b => b.dataset.file === lastActive) : -1
+    setActive(keep >= 0 ? keep : 0,!!hits)
+    if (!hits) { const current = tree.querySelector('[aria-current]'); if (current) tree.scrollTop = current.getBoundingClientRect().top-tree.getBoundingClientRect().top-tree.clientHeight/2 }
+    else if (keep < 0) tree.scrollTop = 0
+  }
+  afterAssets = found => { assetsCache = found; if (hits) applySearch(true) }
+  let searchTimer
+  const sync = () => { lastQuery = searchBox.value.trim(); applySearch(false) }
+  searchBox.value = lastQuery
+  searchBox.oninput = () => {
+    clearTimeout(searchTimer)
+    searchTimer = setTimeout(sync,80)
+  }
+  const flushSearch = () => { if (searchTimer) { clearTimeout(searchTimer); searchTimer = 0; sync() } }
+  const openActive = () => {
+    const b = hitButtons().find(x => x.parentElement.dataset.active)
+    if (!b) return
+    if (b.dataset.sres) return assetDialog(ctx,assetsBase+b.dataset.sres,b.dataset.sres)
+    if (b.dataset.file === path) return
+    refocus = true
+    ctx.go(page,ownerOf(b.dataset.file)?.code || ctx.code,b.dataset.file)
+  }
+  searchBox.onkeydown = e => {
+    e.stopPropagation()
+    if (e.isComposing) return
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault()
+      flushSearch()
+      const all = hitButtons()
+      const at = all.findIndex(b => b.parentElement.dataset.active)
+      setActive(at < 0 ? 0 : at+(e.key === 'ArrowDown' ? 1 : -1))
+    } else if (e.key === 'Enter') {
+      e.preventDefault()
+      flushSearch()
+      openActive()
+    } else if (e.key === 'Escape') {
+      e.preventDefault()
+      clearTimeout(searchTimer)
+      searchTimer = 0
+      if (searchBox.value) { searchBox.value = ''; sync() } else searchBox.blur()
+    }
+  }
+  tree.addEventListener('mouseover',e => {
+    const b = e.target.closest('.sd-item[data-file],.sd-item[data-sres]')
+    if (hits && b && !b.parentElement.dataset.active) setActive(hitButtons().indexOf(b),false)
+  })
+  if (searchKey) document.removeEventListener('keydown',searchKey)
+  document.addEventListener('keydown',searchKey = e => {
+    if (!root.isConnected) { document.removeEventListener('keydown',searchKey); return }
+    const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable
+    if (((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'k') || (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey && !typing)) {
+      if (document.querySelector('dialog[open]')) return
+      e.preventDefault()
+      searchBox.focus()
+      searchBox.select()
+    }
+  })
+  if (lastQuery) runSearch(lastQuery)
   buildTree()
+  if (hits) {
+    countEl.textContent = `命中 ${hits.size+assetHits.length} / ${paths.size}`
+    const all = hitButtons()
+    setActive(Math.max(0,all.findIndex(b => b.dataset.file === (lastActive || path))),false)
+    tree.querySelector('.sd-row[data-active]')?.scrollIntoView({block:'nearest'})
+  }
+  if (refocus) { refocus = false; setTimeout(() => searchBox.focus(),0) }
   treeBox.querySelector('.sd-sort select').onchange = e => {
     treeSort = e.target.value
     buildTree()
+    if (hits) setActive(0,false)
     const current = tree.querySelector('[aria-current]')
     if (current) tree.scrollTop = current.getBoundingClientRect().top-tree.getBoundingClientRect().top-tree.clientHeight/2
   }
@@ -246,9 +382,7 @@ export function render(el, ctx) {
   if (assetOwner) {
     const writableAssets = s.writable
     async function mutate(data) {
-      const res = await ctx.api('mutate',{op:'asset',head:ctx.s.head,...data})
-      if (res?.head) ctx.s.head = res.head
-      return res
+      return ctx.mutate({op:'asset',...data})
     }
     assetHost = document.createElement('div')
     assetHost.className = 'sd-assets'
@@ -307,6 +441,7 @@ export function render(el, ctx) {
       box.hidden = !rootOpen
       box.innerHTML = html.join('') || `<div class="sd-a-hint">暂无资产，可先上传或拖放文件到此处</div>`
       assetHost.append(box)
+      afterAssets(assets)
       const input = document.createElement('input')
       input.type = 'file'
       input.multiple = true
@@ -413,13 +548,17 @@ export function render(el, ctx) {
   if (!templates) {
     const kinds = ['project','ir','sr','ar']
     const pOwner = path ? ownerOf(path) : null
-    const subject = kinds.includes(pOwner?.type) ? pOwner : kinds.includes(selected?.type) ? selected : project
+    let subject = kinds.includes(pOwner?.type) ? pOwner : kinds.includes(selected?.type) ? selected : project
     const code = subject?.code
+    const flowsHtml = () => {
     const ranked = recommend(s.workflows || [], subject, path ? filename(path) : '', path || '')
     const topId = ranked[0]?.score ? ranked[0].w.id : ''
     const flowHtml = ({w,why}) => `<div class="sd-flow${why.length ? ' rec' : ''}${w.id === topId ? ' top' : ''}"><button type="button" class="sd-flow-main" data-wf="${esc(w.id)}" title="复制 /sf ${esc(w.id)} ${esc(code || '')} 指令" ${code ? '' : 'disabled'}><span class="sd-flow-t">${esc(w.title)}${w.id === topId ? '<i>首选</i>' : ''}</span><small>${esc(w.stage)} · ${esc(w.id)}</small>${why.length ? `<span class="sd-why">${why.map(x => `<em>${esc(x)}</em>`).join('')}</span>` : ''}</button><button type="button" class="sd-flow-run" data-wfrun="${esc(w.id)}" title="在 OpenBitFun 执行" aria-label="在 OpenBitFun 执行：${esc(w.title)}" ${code ? '' : 'disabled'}>执行</button></div>`
     const recs = ranked.filter(r => r.why.length), others = ranked.filter(r => !r.why.length)
-    const status = subject?.status
+    return `${recs.length ? `<div class="sd-flows-h">推荐</div>${recs.map(flowHtml).join('')}<div class="sd-flows-h">全部工作流</div>` : ''}${others.map(flowHtml).join('') || (ranked.length ? '' : '<div class="sd-empty">暂无可用工作流</div>')}`
+    }
+    const stateTag = st => st && states.has(st) ? `<span class="en-tag" data-status="${esc(st)}">${esc(states.get(st))}</span>` : '<span class="en-tag">未设置</span>'
+    let status = subject?.status
     const stateOptions = [...states.entries()]
     if (status && !states.has(status)) stateOptions.push([status,`${status}（历史值）`])
     const side = document.createElement('aside')
@@ -427,8 +566,8 @@ export function render(el, ctx) {
     side.setAttribute('aria-label','技能工作流')
     side.innerHTML = `<div class="sd-side-head"><strong>技能工作流</strong><button type="button" class="sd-icon" data-side="toggle" aria-expanded="${root.dataset.side !== 'off'}" title="折叠或展开技能工作流" aria-label="折叠或展开技能工作流">${icon('arrow')}</button></div>
       <div class="sd-side-body"><div class="sd-subject">${subject ? `<small>${types[subject.type]}</small><span><b>${esc(subject.code)}</b> ${esc(subject.title)}</span>` : '<small>暂无当前需求或项目</small>'}</div>
-      ${subject ? `<label class="sd-state"><span>状态${status && states.has(status) ? `<span class="en-tag" data-status="${esc(status)}">${esc(states.get(status))}</span>` : '<span class="en-tag">未设置</span>'}</span><select data-side="state" aria-label="修改${esc(subject.code)}状态" ${s.writable ? '' : 'disabled'}>${status ? '' : '<option value="" selected disabled>未设置</option>'}${stateOptions.map(([id,text]) => `<option value="${esc(id)}" ${id === status ? 'selected' : ''}>${esc(text)}</option>`).join('')}</select>${s.writable ? '' : '<small>当前分支只读，无法修改状态</small>'}</label>` : ''}
-      <div class="sd-flows">${recs.length ? `<div class="sd-flows-h">推荐</div>${recs.map(flowHtml).join('')}<div class="sd-flows-h">全部工作流</div>` : ''}${others.map(flowHtml).join('') || (ranked.length ? '' : '<div class="sd-empty">暂无可用工作流</div>')}</div>
+      ${subject ? `<label class="sd-state"><span>状态<span class="sd-st-tag">${stateTag(status)}</span></span><select data-side="state" aria-label="修改${esc(subject.code)}状态" ${s.writable ? '' : 'disabled'}>${status ? '' : '<option value="" selected disabled>未设置</option>'}${stateOptions.map(([id,text]) => `<option value="${esc(id)}" ${id === status ? 'selected' : ''}>${esc(text)}</option>`).join('')}</select>${s.writable ? '' : '<small>当前分支只读，无法修改状态</small>'}</label>` : ''}
+      <div class="sd-flows">${flowsHtml()}</div>
       <div class="sd-bridge" role="status"></div></div>`
     root.append(side)
     const bridgeBox = side.querySelector('.sd-bridge')
@@ -462,18 +601,29 @@ export function render(el, ctx) {
         try { await sendBridge(ctx,w,code,subject); paintBridge() } finally { btn.disabled = false }
       } catch (err) { ctx.toast(err.message) }
     }
+    const paintSide = () => {
+      const tag = side.querySelector('.sd-st-tag')
+      if (tag) tag.innerHTML = stateTag(status)
+      side.querySelector('.sd-flows').innerHTML = flowsHtml()
+      for (const small of tree.querySelectorAll(`small[data-oc="${CSS.escape(subject.code)}"]`)) small.textContent = ownerDetail(subject)
+    }
     const stateSelect = side.querySelector('select[data-side=state]')
     if (stateSelect) stateSelect.onchange = async () => {
       const value = stateSelect.value
       if (!s.writable) { stateSelect.value = status || ''; return ctx.toast('当前分支只读，无法修改状态') }
-      stateSelect.disabled = true
+      const prev = status
       try {
-        if (!(await flushHook())) throw Error('当前文档尚未保存成功，请先处理后再修改状态')
-        await ctx.save({op:'upsert',item:{...subject,status:value}})
+        flushHook().catch(() => {})
+        const item = ctx.s.items.find(x => x.code === subject.code) || subject
+        await ctx.save({op:'upsert',item:{...item,status:value}},{render:false})
+        status = value
+        subject = {...item,status:value}
+        paintSide()
         ctx.toast(`${subject.code} 状态已改为「${states.get(value) || value}」`)
       } catch (err) {
         ctx.toast(err.message)
-        if (stateSelect.isConnected) { stateSelect.value = status || ''; stateSelect.disabled = false }
+        status = prev
+        if (stateSelect.isConnected) stateSelect.value = status || ''
       }
     }
   }
@@ -533,10 +683,7 @@ export function render(el, ctx) {
     setStatus('saving')
     return saving = (async () => {
       try {
-        const res = await ctx.api('mutate',{op:'doc',path,text,head:ctx.s.head})
-        if (res?.head) ctx.s.head = res.head
-        const old = ctx.s.files?.[path]
-        if (ctx.s.files) ctx.s.files[path] = (old?.match(front)?.[0] ?? `---\nspecflow: 1\npath: ${JSON.stringify(path)}\n---\n`) + text
+        await ctx.save({op:'doc',path,text},{render:false})
         lastText = shown = text
         created = true
         if (draft && root.isConnected) {
@@ -596,7 +743,9 @@ export function render(el, ctx) {
       const children = btn.parentElement.nextElementSibling
       children.hidden = !children.hidden
       btn.setAttribute('aria-expanded',!children.hidden)
-      if (btn.dataset.folder != null) folds.set(btn.dataset.folder,!children.hidden)
+      if (btn.dataset.folder != null && !hits) folds.set(btn.dataset.folder,!children.hidden)
+    } else if (btn?.dataset.sres) {
+      assetDialog(ctx,assetsBase+btn.dataset.sres,btn.dataset.sres)
     } else if (btn?.dataset.file && btn.dataset.file !== path) {
       const file = btn.dataset.file
       ctx.go(page,ownerOf(file)?.code || ctx.code,file)

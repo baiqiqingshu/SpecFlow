@@ -226,28 +226,41 @@ export function compare(s,{project,repo,base,branch}){
         {cwd:root,env,encoding:'utf8',stdio:['ignore','pipe','pipe'],windowsHide:true,timeout:15000,maxBuffer:8388608}).trimEnd()
     } catch { throw Error('本地 Git 比较失败，请检查分支、共同祖先和仓库配置') }
   }
-  function commit(name){
+  function candidates(name){
     if(typeof name!=='string'||!name||name.startsWith('-')||forbidden(name)||/[\s\\~^:?*\[\x00-\x1f]|@\{|\.\./.test(name)) throw Error('无效分支名')
     const refs=name.startsWith('refs/')?[name]:[`refs/heads/${name}`,`refs/remotes/${name}`,`refs/remotes/origin/${name}`]
-    for(const ref of refs){
-      if(!/^refs\/(heads|remotes)\//.test(ref)) continue
-      try { return git('rev-parse','--verify','--end-of-options',ref+'^{commit}') } catch {}
-    }
-    throw Error('找不到本地分支或已缓存的远端分支')
+    return refs.filter(ref=>/^refs\/(heads|remotes)\//.test(ref))
   }
   base=base||r.defaultBranch||'main'
-  const from=commit(base), head=commit(branch), mergeBase=git('merge-base',from,head)
+  // 一次 for-each-ref 解析全部候选 ref，再按原优先级取第一个提交。
+  const wanted=candidates(base)
+  let bad
+  try { wanted.push(...candidates(branch)) } catch(e) { bad=e }
+  const found=new Map()
+  for(const line of git('for-each-ref','--format=%(refname) %(objecttype) %(objectname)',...wanted).split('\n')){
+    const [ref,type,oid]=line.split(' ')
+    if(ref) found.set(ref,[type,oid])
+  }
+  function commit(name){
+    for(const ref of candidates(name)) if(found.get(ref)?.[0]==='commit') return found.get(ref)[1]
+    throw Error('找不到本地分支或已缓存的远端分支')
+  }
+  const from=commit(base)
+  if(bad) throw bad
+  const head=commit(branch), mergeBase=git('merge-base',from,head)
   const range=`${mergeBase}..${head}`
   const log=git('log','--no-notes','--format=%h %s','-100',range,'--')
-  const diff=(...args)=>git('diff','--no-ext-diff','--no-textconv','--no-color','--ignore-submodules=all',
-    ...args,mergeBase,head,'--',':(exclude,icase,glob)**/users/**')
-  const stats={commits:Number(git('rev-list','--count',range,'--')),files:0,additions:0,deletions:0}
-  for(const line of diff('--numstat').split('\n')){
-    if(!line) continue
+  const logs=log?log.split('\n'):[]
+  const out=git('diff','--no-ext-diff','--no-textconv','--no-color','--ignore-submodules=all','--numstat','--stat',
+    mergeBase,head,'--',':(exclude,icase,glob)**/users/**')
+  const stats={commits:logs.length<100?logs.length:Number(git('rev-list','--count',range,'--')),files:0,additions:0,deletions:0}
+  const summary=[]
+  for(const line of out.split('\n')){
+    if(!/^(?:\d+|-)\t(?:\d+|-)\t/.test(line)){summary.push(line);continue}
     const [add,del]=line.split('\t')
     stats.files++
     stats.additions+=Number(add)||0
     stats.deletions+=Number(del)||0
   }
-  return {project,repo,base,branch,mergeBase,head,stats,log:log?log.split('\n'):[],diff:diff('--stat')}
+  return {project,repo,base,branch,mergeBase,head,stats,log:logs,diff:summary.join('\n').trimEnd()}
 }

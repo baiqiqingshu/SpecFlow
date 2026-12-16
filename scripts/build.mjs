@@ -21,6 +21,7 @@ export async function build(out = join(root, 'dist', 'app')) {
   writeFileSync(join(out, 'web', 'index.html'), html
     .replace(/[ \t]*<link\s+rel="stylesheet"\s+href="[^"]+\.css"\s*>\r?\n?/g, '')
     .replace(/[ \t]*<script\s+type="module"\s+src="[^"]+"\s*><\/script>\r?\n?/, '  <link rel="stylesheet" href="app.css">\n  <script type="module" src="app.js"></script>\n'))
+  copyFileSync(join(root, 'web', 'favicon.svg'), join(out, 'web', 'favicon.svg'))
   copyFileSync(join(root, 'workflows.json'), join(out, 'workflows.json'))
   copyFileSync(join(root, 'install-sf.mjs'), join(out, 'install-sf.mjs'))
   writeFileSync(join(out, 'package.json'), JSON.stringify({name: 'specflow-app', version, private: true, type: 'module'}))
