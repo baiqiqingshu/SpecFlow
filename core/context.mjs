@@ -1,9 +1,10 @@
-import {lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync} from 'node:fs'
+import {lstatSync, mkdirSync, readdirSync, realpathSync} from 'node:fs'
 import {basename, isAbsolute, join, parse, relative, sep} from 'node:path'
-import {fileURLToPath} from 'node:url'
 import {execFileSync} from 'node:child_process'
+import {readText,writeText} from './fsio.mjs'
+import {config as appConfig,dataDir} from './config.mjs'
 
-const local=fileURLToPath(new URL('../.local',import.meta.url))
+const local=dataDir()
 const settings=join(local,'roots.json')
 const stat=p=>lstatSync(p,{throwIfNoEntry:false})
 const forbidden=p=>/(^|[\\/])(users|\.\.?)([\\/]|$)/i.test(p)
@@ -29,7 +30,7 @@ function checkSettings(){
 
 export function roots(){
   if(!checkSettings()) return []
-  const list=JSON.parse(readFileSync(settings,'utf8'))
+  const list=JSON.parse(readText(settings))
   if(!Array.isArray(list)||list.some(p=>typeof p!=='string'||!isAbsolute(p))) throw Error('无效搜索目录配置')
   return list
 }
@@ -40,7 +41,7 @@ export function configure(data){
   const dirs=[...new Set(list.map(directory))]
   checkSettings()
   mkdirSync(local,{recursive:true})
-  writeFileSync(settings,JSON.stringify(dirs,null,2)+'\n',{mode:0o600})
+  writeText(settings,JSON.stringify(dirs,null,2)+'\n',{mode:0o600})
   return dirs
 }
 
@@ -66,7 +67,7 @@ function repositories(){
         if(!meta.isDirectory()||meta.isSymbolicLink()) continue
         const config=join(git,'config'), f=stat(config)
         if(!f?.isFile()||f.nlink!==1||f.size>1048576) continue
-        const text=readFileSync(config,'utf8')
+        const text=readText(config)
         const urls=[]
         let remote=false
         for(const line of text.split(/\r?\n/)){
@@ -186,7 +187,7 @@ export function context(s,code){
 function guardGit(dir){
   const git=join(dir,'.git')
   if(!stat(git)?.isDirectory()||realpathSync.native(git)!==git) throw Error('无效 Git 目录')
-  const config=readFileSync(join(git,'config'),'utf8')
+  const config=readText(join(git,'config'))
   if(/\[\s*(include|extensions)|promisor|\\\r?\n/i.test(config)) throw Error('不支持外部配置或部分克隆')
   for(const name of ['commondir','objects/info/alternates','objects/info/http-alternates']){
     const parts=name.split('/')
@@ -219,7 +220,7 @@ export function compare(s,{project,repo,base,branch}){
   if(process.platform!=='win32') env.GIT_CONFIG_GLOBAL='/dev/null'
   function git(...args){
     try {
-      return execFileSync('git',['--no-pager',`--git-dir=${join(root,'.git')}`,'-c','credential.helper=',
+      return execFileSync(appConfig().gitPath||'git',['--no-pager',`--git-dir=${join(root,'.git')}`,'-c','credential.helper=',
         '-c','core.hooksPath='+env.GIT_CONFIG_GLOBAL,'-c','core.attributesFile='+env.GIT_CONFIG_GLOBAL,
         '-c','core.fsmonitor=false','-c','log.showSignature=false','-c','log.showStat=false',...args],
         {cwd:root,env,encoding:'utf8',stdio:['ignore','pipe','pipe'],windowsHide:true,timeout:15000,maxBuffer:8388608}).trimEnd()

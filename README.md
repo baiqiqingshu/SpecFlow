@@ -1,27 +1,37 @@
-# SpecFlow · 内网研发工作台
+# SpecFlow · 研发工作台
 
-用一个独立 Git 仓管理项目规范、需求、用例与验证记录。浏览器访问本机服务，保存生成本地提交；连接内网 Git 后可在个人分支协作。应用源码仓与规格数据仓是两个不同的仓库。
+用一个独立 Git 仓管理项目规范、需求、用例与验证记录。浏览器（桌面端用独立应用窗口）访问本机服务，保存生成本地提交；连接内网 Git 后可在个人分支协作。应用源码仓与规格数据仓是两个不同的仓库。
 
-## 内网用户从这里开始
+## 使用发布包（Windows x64）
 
-1. 在联网机打开 [Releases](https://github.com/baiqiqingshu/SpecFlow/releases/latest)，下载 **Windows x64 离线 ZIP 和 SHA-256 校验文件**。不要选 GitHub 自动生成的 Source code，它不含运行时。
-2. 按单位规定将文件转入内网并核对校验值。完整解压到可写的本地目录，双击 `start.cmd`。不需要 npm、管理员权限或访问 GitHub。服务地址为 `http://127.0.0.1:42731/`，保留终端，按 Ctrl+C 停止。
-3. 默认端口已占用时，在解压目录打开 cmd，先运行 `set "SPECFLOW_PORT=42732"` 再运行 `start.cmd`，浏览器地址相应改为 `http://127.0.0.1:42732/`。
-4. 首次启动自动生成[会议室预约示例](docs/demo.md)（已有配置或示例目录时跳过）。正式接入时在 Git 仓库页打开独立的规格仓或初始化空目录，再创建个人分支。不要把本应用目录当规格仓。
+1. 系统 PATH 中需有 **Node.js 22+** 与 **Git**（发布包不内置，复用你本机 `~/.ssh` 与 Git 登录状态）。
+2. 从 [Releases](https://github.com/baiqiqingshu/SpecFlow/releases/latest) 下载 `SpecFlow-<版本>-win-x64.zip` 与 `.sha256`，核对后完整解压到可写目录。
+3. 双击 `SpecFlow.exe`：缺少 node/git 时有中文提示；否则后台启动服务并打开独立窗口。`config.json` 默认 `demo:true`，首次启动自动生成会议室预约示例（`data/demo-repo`、`data/demo-code`）。
+4. `SpecFlow.exe --stop` 停止服务，`SpecFlow.exe --doctor` 环境自检（写入 `logs/doctor.txt`）。命令行：`node app\cli.mjs list`。
 
-详见 [离线安装与升级](docs/内网安装.md) · [工作台使用](docs/usage.md) · [数据和接口](docs/contract.md)。
+详见 [安装与使用](docs/安装与使用.md) · [工作台使用](docs/usage.md) · [中文示例](docs/demo.md) · [数据和接口](docs/contract.md)。
 
-## 从需求到验证
+## 架构
 
-- **项目与需求**：按 IR（初始需求）、SR（系统需求）、AR（分配需求）拆分，在 AR 上关联项目与验收条件。
-- **文档**：目录和文件可复制本机路径。直接编辑正文，或切换到 Markdown 源码。中文显示名称与稳定的仓内路径分开。
-- **测试用例**：表格查覆盖和执行历史，树形视图按项目或 IR 看需求与子用例。可拖入示例附件，单次最多 32 个、总计 8 MiB。附件写入 Git 历史，只使用可共享数据。
-- **指令助手**：工作台和 CLI 共用同一规格仓。`sf` 工作流提供上下文与操作指引，不内置模型服务，不代替真实业务执行。
+- `server.mjs`：本机 HTTP 服务（默认 `127.0.0.1:42731`，端口取 `SPECFLOW_PORT` 或 `config.json`），`POST /api` 分发到 `core/dispatch.mjs`；`/bridge/*` 为 OpenBitFun 桥接；`/sf-install.tgz` 提供技能安装包。
+- `core/`：Git 与规格仓读写（`git.mjs`、`model.mjs`）、上下文（`context.mjs`）、配置与路径（`config.mjs`）、文件读写转接（`fsio.mjs`）、自检（`doctor.mjs`）、桌面端联动（`bridge.mjs`、`desktop.mjs`、`install.mjs`）。
+- `web/`：浏览器端 ES 模块，入口 `main.mjs`。
+- `cli.mjs`：与工作台共用同一规格仓的命令行。
+- `launcher/SpecFlow.cs`：桌面启动器，由 `csc.exe` 编译为 `SpecFlow.exe`。
+- `bridge/`、`.agents/skills/`（`sf`、`sf-desktop`）、`openbitfun-app/`、`demo/`：随包资源。
 
 ## 源码运行与打包
 
-需要 Node.js 22+ 和 Git，无 npm 运行依赖。先在应用目录运行 `node demo.mjs` 可创建示例（已有配置时不要运行）；也可直接 `npm start` 从空工作区开始。`npm run sf -- list` 查看所选仓及条目。
+需要 Node.js 22+ 和 Git。
 
-联网的 Windows x64 构建机执行 `npm run package:win` 生成便携包。发布前从 ZIP 重新解压验证，不要直接压缩开发目录或包含 `.local/`。开发用界面技能可选，使用 `npx skills install -p -a codex --frozen-lockfile` 按 `skills-lock.json` 恢复；内网运行不依赖这些技能。
+```bat
+npm install
+npm start            :: 源码运行，数据在 .local/
+npm run sf -- list   :: CLI
+npm run build        :: esbuild 编译到 dist/app（server.mjs、cli.mjs、web/app.js、web/app.css、web/index.html）
+npm run package      :: 构建并生成 dist/SpecFlow-<版本>-win-x64.zip 与 .sha256
+```
+
+发布目录布局：`SpecFlow.exe`、`config.json`、`app/`、`bridge/`、`skills/`、`openbitfun/`、`demo/`、`docs/`、`README.txt`，不含源码、`.git`、`.local`、`node_modules`。路径约定：发布态数据在 `data/`，源码态在 `.local/`（见 `core/config.mjs`）。
 
 仅在可信单用户机器上使用，不要转发本机端口。远程访问权限、分支保护、备份及审批由内网 Git 平台和所在组织管理。

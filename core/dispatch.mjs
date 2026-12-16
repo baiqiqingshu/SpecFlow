@@ -1,10 +1,13 @@
 ﻿import {readFileSync as read} from 'node:fs'
-import {fileURLToPath} from 'node:url'
+import {appRoot as getAppRoot} from './config.mjs'
 import {gitAction,gitState} from './git.mjs'
 import {attachment,mutate,snapshot,assetsList,assetRead} from './model.mjs'
 import {context,roots,configure,compare} from './context.mjs'
+import {enqueue,status as bridgeStatus,clear as bridgeClear} from './bridge.mjs'
+import {installSkills,skillsStatus,installMiniapp,bridgeInfo} from './install.mjs'
+import {doctor} from './doctor.mjs'
 
-const appRoot=fileURLToPath(new URL('../',import.meta.url))
+const appRoot=getAppRoot()
 process.chdir(appRoot)
 const workflows=JSON.parse(read('workflows.json','utf8').replace(/^\uFEFF/,''))
 export function dispatch(action,data={}) {
@@ -19,6 +22,14 @@ export function dispatch(action,data={}) {
     case 'assetsList': return assetsList(data)
     case 'assetRead': return assetRead(data)
     case 'context': return context(snapshot(),data.code)
+    case 'doctor': return {text:doctor()}
+    case 'bridgeEnqueue': return enqueue(data)
+    case 'bridgeStatus': return bridgeStatus()
+    case 'bridgeClear': return bridgeClear()
+    case 'bridgeInfo': return bridgeInfo()
+    case 'installSkills': return installSkills(data)
+    case 'skillsStatus': return skillsStatus(data)
+    case 'installMiniapp': return installMiniapp(data)
     case 'roots': return configure(data.roots)
     case 'compare': return compare(snapshot(),data)
     case 'open': case 'init': case 'clone': case 'switch': case 'create': case 'sync': case 'push':

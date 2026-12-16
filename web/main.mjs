@@ -1,14 +1,15 @@
 ﻿import {render as entities} from './entities.mjs'
 import {render as cases} from './cases.mjs'
-import {render as docs} from './docs.mjs'
+import {render as docs, recommend, sendBridge} from './docs.mjs'
 import {render as issues} from './issues.mjs'
 import {render as help} from './help.mjs'
+import {render as bitfun} from './openbitfun.mjs'
 
 const $ = id => document.getElementById(id)
 const view = $('view')
-const pages = {home:'工作台',skills:'技能工作流',docs:'文档中心',knowledge:'项目知识',templates:'模板管理',needs:'需求管理',issues:'问题单',projects:'项目管理',cases:'测试用例',git:'版本仓库',settings:'本机设置',help:'帮助'}
+const pages = {home:'工作台',docs:'文档中心',skills:'技能工作流',knowledge:'项目知识',templates:'模板管理',needs:'需求管理',issues:'问题单',projects:'项目管理',cases:'测试用例',git:'版本仓库',settings:'本机设置',bitfun:'OpenBitFun 集成',help:'帮助'}
 const groups = {home:'研发空间',needs:'需求与测试',git:'工作区'}
-const icons = ['M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z','M13 2L4 14h7l-1 8 10-13h-8z','M5 2h9l5 5v15H5z M14 2v6h5M9 12h6M9 16h6','M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14','M3 4h18v16H3z M3 10h18M10 10v10','M9 5h12M9 12h12M9 19h12M3 5h1M3 12h1M3 19h1','M5 3v18M5 4h13l-3 4 3 4H5','M2 6V4h8l3 3h9v13H2z M2 10h20','M4 4h16v16H4z M8 12l3 3 6-7','M6 3v13m0 0a3 3 0 1 0 .1 0M18 9a3 3 0 1 0-.1 0M18 9q0 6-12 7','M3 7h5m4 0h9M3 17h10m4 0h4M8 5h4v4H8zM13 15h4v4h-4z','M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M12 8v5M12 16.5v.5']
+const icons = ['M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z','M5 2h9l5 5v15H5z M14 2v6h5M9 12h6M9 16h6','M13 2L4 14h7l-1 8 10-13h-8z','M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14','M3 4h18v16H3z M3 10h18M10 10v10','M9 5h12M9 12h12M9 19h12M3 5h1M3 12h1M3 19h1','M5 3v18M5 4h13l-3 4 3 4H5','M2 6V4h8l3 3h9v13H2z M2 10h20','M4 4h16v16H4z M8 12l3 3 6-7','M6 3v13m0 0a3 3 0 1 0 .1 0M18 9a3 3 0 1 0-.1 0M18 9q0 6-12 7','M3 7h5m4 0h9M3 17h10m4 0h4M8 5h4v4H8zM13 15h4v4h-4z','M8 4a3 3 0 0 0-3 3v2a3 3 0 0 1-2 3 3 3 0 0 1 2 3v2a3 3 0 0 0 3 3M16 4a3 3 0 0 1 3 3v2a3 3 0 0 0 2 3 3 3 0 0 0-2 3v2a3 3 0 0 1-3 3','M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M12 8v5M12 16.5v.5']
 const esc = value => String(value ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
 let s, code, path, page = 'home', timer, workflow
 function toast(message) {
@@ -66,7 +67,8 @@ async function copy(text) {
 }
 let guard
 function beforeLeave(event) {
-  if (guard?.() === false) {
+  const g = guard?.()
+  if (g === false || g?.then) {
     event.preventDefault()
     event.returnValue = true
   }
@@ -84,8 +86,16 @@ async function refresh(source) {
   if (!s.root && page !== 'settings') page = 'git'
   render()
 }
+function allow(retry) {
+  const g = guard?.()
+  if (g?.then) {
+    g.then(ok => { if (ok !== false) retry() })
+    return false
+  }
+  return g !== false
+}
 async function reload() {
-  if ($('refresh').disabled || guard?.() === false) return
+  if ($('refresh').disabled || !allow(reload)) return
   $('refresh').disabled = true
   view.inert = true
   try { await refresh() } catch(e) {
@@ -96,7 +106,7 @@ async function reload() {
   }
 }
 function go(next,selected=code,file) {
-  if (view.inert || guard?.() === false) return false
+  if (view.inert || !allow(()=>go(next,selected,file))) return false
   page = !s.root && next !== 'settings' ? 'git' : next
   code = selected
   path = file
@@ -138,7 +148,8 @@ function render() {
   else if (page==='cases') cases(el,ctx)
   else if (page==='git') git(el)
   else if (page==='settings') settings(el,save)
-  else if (page==='skills') skills(el)
+  else if (page==='skills') skills(el,ctx)
+  else if (page==='bitfun') bitfun(el,ctx)
   else if (page==='help') help(el,ctx)
   else docs(el,ctx)
 }
@@ -327,11 +338,11 @@ function settings(el,save) {
 export function buildCommand(w, key, s, context) {
   const root = s.appRoot.replaceAll('\\','/').replace(/\/+$/,'')
   const inputs = [].concat(w.inputs || []).join('、')
-  const lines = [`/sf ${w.id} ${key}`,`读取 Skill：${root}/.agents/skills/sf/SKILL.md`,
-    `执行 CLI 前，请在应用目录（${s.appRoot}）打开 PowerShell，先检查随包的 Node 和 Git。两者均存在时，仅在当前终端将其目录临时置于 PATH 最前；源码版沿用系统环境。`,
-    `if ((Test-Path -LiteralPath './runtime/node.exe' -PathType Leaf) -and (Test-Path -LiteralPath './runtime/git/cmd/git.exe' -PathType Leaf)) { $env:Path = "$PWD\\runtime;$PWD\\runtime\\git\\cmd;$env:Path" }`,
+  const skill = /\/app$/.test(root) ? `${root.slice(0,-4)}/skills/sf/SKILL.md` : `${root}/.agents/skills/sf/SKILL.md`
+  const lines = [`/sf ${w.id} ${key}`,`读取 Skill：优先使用已安装的 sf 技能，未安装则读取 ${skill}`,
+    `执行 CLI 前，请在应用目录（${s.appRoot}）打开终端，使用系统已安装的 Node 22+ 与 Git。`,
     '在同一终端执行 CLI：node ./cli.mjs list',
-    `规格仓：${s.root} · 分支：${s.branch}`,`输入：${inputs}；产出：${w.output}`,
+    `规格仓：${s.root} · 分支：${s.branch}`,`输入：${inputs||'无'}；产出：${w.output||'无'}`,
     `已有项目或 AR 请运行 node ./cli.mjs context '${key.replaceAll("'","''")}'`]
   if (context) {
     const list = [
@@ -344,11 +355,23 @@ export function buildCommand(w, key, s, context) {
   lines.push('先核对仓库与分支，未经授权不推送、不部署。')
   return lines.join('\n')
 }
-function skills(el) {
-  const targets = s.items.filter(i=>['project','ar'].includes(i.type))
+function skills(el,ctx) {
+  const targets = [...s.items.filter(i=>i.type==='project'),...s.items.filter(i=>i.type==='ar')]
   const flows = s.workflows
+  const TARGET_KEY = 'specflow-skill-target', FLOW_KEY = 'specflow-skill-flow'
+  const initialTarget = [code,localStorage.getItem(TARGET_KEY)].find(c=>targets.some(t=>t.code===c)) || targets[0]?.code || ''
+  if (!workflow) workflow = localStorage.getItem(FLOW_KEY) || undefined
+  const targetOptions = (query,selected)=>{
+    const q = query.trim().toLowerCase()
+    const hit = targets.filter(t=>!q || `${t.code} ${t.title}`.toLowerCase().includes(q))
+    const group = (label,type)=>{
+      const list = hit.filter(t=>t.type===type)
+      return list.length ? `<optgroup label="${label}">${list.map(t=>option(t.code,`${t.code} · ${t.title}`,t.code===selected)).join('')}</optgroup>` : ''
+    }
+    return group('项目','project') + group('AR 分配需求','ar') || '<option value="" disabled selected>无匹配项</option>'
+  }
   const root = s.appRoot.replaceAll('\\','/').replace(/\/+$/,'')
-  el.innerHTML = `<div class="stack">${intro('工作流指令助手','选择工作流和目标编号，预览上下文后复制给智能体。此处不会执行指令。')}
+  el.innerHTML = `<div class="stack">${intro('工作流指令助手','选择目标和工作流，预览指令后复制，或发送到 OpenBitFun 执行。')}
     <details class="card"><summary>安装到 OpenBitFun</summary><div class="stack">
     <div class="row"><label>范围<select id="sfScope"><option value="--project">当前项目</option><option value="--global">全局</option></select></label>
     <label>方式<select id="sfMethod"><option>npx</option><option>离线 CMD</option></select></label>
@@ -356,16 +379,15 @@ function skills(el) {
     <textarea id="sfLine" aria-label="安装命令" readonly rows="2"></textarea>
     <div class="row"><button id="sfCopy">复制命令</button><span role="status" id="sfStatus"></span></div>
     <small id="sfHint"></small><small>自动检查 pptx-builder、uml-studio 和 webapp-testing 文件。安装后请在新会话验证 /sf，缺少可选技能不影响安装。</small></div></details>
-    <div class="split"><nav aria-label="工作流列表" class="card stack" id="flows">${flows.map((w,i)=>`<button data-index="${i}"><small>${esc(w.stage)} · ${esc(w.id)}</small>${esc(w.title)}</button>`).join('') || '<div class="muted">暂无可用工作流</div>'}</nav>
-    <div class="stack"><section class="card stack"><label>项目或 AR 编号<input list="targets" id="target" autocomplete="off" placeholder="选择或输入编号" value="${esc(targets.find(t=>t.code===code)?.code || targets[0]?.code)}"></label>
-    <datalist id="targets">${targets.map(t=>option(t.code,t.title)).join('')}</datalist>
-    <div class="row"><button id="opendoc" type="button">打开文档</button></div>
+    <div class="split"><section class="card sk-flows"><div class="row sk-flows-h"><strong>工作流</strong><small>↑↓ 选择，回车复制</small></div><div id="flows" role="listbox" tabindex="0" aria-label="工作流列表"></div></section>
+    <div class="stack"><section class="card stack"><div class="grid"><label>目标（项目或 AR）<select id="target">${targetOptions('',initialTarget)}</select></label>
+    <label>搜索目标<input id="targetSearch" type="search" autocomplete="off" placeholder="按编号或标题过滤" aria-label="搜索目标"></label></div>
     <div id="description"></div><textarea id="command" aria-label="指令预览" rows="10" readonly></textarea>
-    <div class="row"><button id="copy" class="primary">复制指令</button><button id="select">全选</button><button id="preview">预览上下文</button></div></section>
+    <div class="row"><button id="copy" class="primary">复制指令</button><button id="run" title="发送到 OpenBitFun 小应用执行">在 OpenBitFun 执行</button><button id="select">全选</button><button id="preview">预览上下文</button><button id="opendoc" type="button">打开文档</button></div></section>
     <div id="context" class="stack" aria-live="polite"></div></div></div></div>`
   function installLine() {
     const offline = $('sfMethod').selectedIndex === 1
-    const prefix = offline ? `"${root.replaceAll('/','\\')}\\install-sf.cmd"` : `npx --no-audit --no-update-notifier -- ${location.origin}/sf-install.tgz`
+    const prefix = offline ? `node "${root.replaceAll('/','\\')}\\install-sf.mjs"` : `npx --no-audit --no-update-notifier -- ${location.origin}/sf-install.tgz`
     $('sfLine').value = `${prefix} ${$('sfScope').value}${$('sfAction').value}`
     $('sfStatus').textContent = ''
     $('sfHint').textContent = ($('sfScope').selectedIndex ? '适用于本机所有项目。' : '在目标业务项目根目录执行，安装副本含本机路径，请勿提交。') + (offline ? '请使用 Windows 命令提示符（CMD）。' : '需安装 npx 并保持服务运行；断网时请选择离线 CMD。')
@@ -376,31 +398,72 @@ function skills(el) {
     try { await copy($('sfLine').value); $('sfStatus').textContent = '已复制，请在终端执行' }
     catch { $('sfLine').select(); $('sfStatus').textContent = '请按 Ctrl+C 复制' }
   }
-  const input = $('target'), command = $('command'), panel = $('context')
+  const input = $('target'), search = $('targetSearch'), command = $('command'), panel = $('context'), list = $('flows')
   let context, revision = 0
+  const subject = ()=>targets.find(t=>t.code===input.value)
+  function paintFlows(pick) {
+    const rows = recommend(flows,subject())
+    if (pick && rows[0]?.score) workflow = rows[0].w.id
+    else if (!flows.some(f=>f.id===workflow)) workflow = rows[0]?.w.id
+    list.innerHTML = rows.map(({w,why},i)=>`<div role="option" id="wf-${esc(w.id)}" data-id="${esc(w.id)}" aria-selected="${w.id===workflow}"${why.length?' class="rec"':''}><span class="sk-t">${esc(w.title)}${why.length?`<i>${i===0?'首选':'推荐'}</i>`:''}</span><small>${esc(w.stage)} · ${esc(w.id)}</small>${why.length?`<span class="sk-why">${why.map(x=>`<em>${esc(x)}</em>`).join('')}</span>`:''}</div>`).join('') || '<div class="muted">暂无可用工作流</div>'
+  }
+  function pickFlow(id) {
+    workflow = id
+    localStorage.setItem(FLOW_KEY,id)
+    update()
+  }
   function update() {
     const w = flows.find(f=>f.id===workflow) || flows[0]
     const id = input.value.trim()
-    $('copy').disabled = !id || !w
+    $('copy').disabled = $('run').disabled = !id || !w
     $('preview').disabled = !targets.some(t=>t.code===id)
     if (!w) { command.value='暂无可用工作流'; return }
-    for (const b of $('flows').children) b.setAttribute('aria-pressed',flows[b.dataset.index]===w)
+    for (const o of list.children) {
+      const on = o.dataset.id===w.id
+      o.setAttribute('aria-selected',on)
+      if (on) { list.setAttribute('aria-activedescendant',o.id); o.scrollIntoView({block:'nearest'}) }
+    }
     const inputs = [].concat(w.inputs || []).join('、')
     $('description').innerHTML=`<h2>${esc(w.title)}</h2><div class="muted">输入：${esc(inputs)}<br>产出：${esc(w.output)}</div>`
     command.value = buildCommand(w, id || '<编号>', s, context)
   }
-  $('flows').onclick = e=>{
-    const b = e.target.closest('button')
-    if (b) { workflow=flows[b.dataset.index].id; update() }
+  list.onclick = e=>{
+    const o = e.target.closest('[role=option]')
+    if (o) pickFlow(o.dataset.id)
   }
-  input.oninput = ()=>{ revision++; context=null; panel.replaceChildren(); update() }
+  list.onkeydown = e=>{
+    const rows = [...list.querySelectorAll('[role=option]')]
+    const at = rows.findIndex(o=>o.dataset.id===workflow)
+    const to = {ArrowDown:at+1,ArrowUp:at-1,Home:0,End:rows.length-1}[e.key]
+    if (to!==undefined && rows.length) { e.preventDefault(); pickFlow(rows[Math.max(0,Math.min(rows.length-1,to))].dataset.id) }
+    else if (e.key==='Enter' && !$('copy').disabled) { e.preventDefault(); copy(command.value) }
+  }
+  input.onchange = ()=>{
+    localStorage.setItem(TARGET_KEY,input.value)
+    revision++; context=null; panel.replaceChildren()
+    paintFlows(true)
+    update()
+  }
+  search.oninput = ()=>{
+    const keep = input.value
+    input.innerHTML = targetOptions(search.value,keep)
+    if (input.value!==keep) input.onchange()
+  }
   $('copy').onclick = ()=>copy(command.value)
+  $('run').onclick = async ()=>{
+    const id = input.value.trim(), w = flows.find(f=>f.id===workflow) || flows[0]
+    if (!id || !w) { toast('请先选择目标和工作流'); return }
+    $('run').disabled = true
+    try { await sendBridge(ctx,w,id,subject(),command.value) } catch(e) { toast(e.message) }
+    finally { update() }
+  }
   $('opendoc').onclick = ()=>{
     const id = input.value.trim()
     if (id) go('docs',id)
     else toast('请先输入项目或 AR 编号')
   }
   $('select').onclick = ()=>{command.focus();command.select()}
+  paintFlows(!flows.some(f=>f.id===workflow))
   $('preview').onclick = async ()=>{
     const request = ++revision
     code = input.value.trim()

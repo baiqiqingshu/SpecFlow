@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
-import { lstatSync } from 'node:fs'
+import { lstatSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { gitState, readAttachment, readFiles, saveFiles, gitList, readAsset, inAssetsPath } from './git.mjs'
+import { dataDir } from './config.mjs'
 
 const parents = { project: '', ir: '', sr: 'ir', ar: 'sr', group: 'ar', case: 'ar', run: 'case', issue: '', igroup: '' }
 const spec = {
@@ -220,8 +221,36 @@ export function snapshot() {
       index.set(item.code, item)
     } catch { /* Ignore invalid records and their unresolved descendants. */ }
   }
-  cache = cacheKey ? { key: cacheKey, files, items } : undefined
+  cache = cacheKey ? { key: cacheKey, root: state.root, head: state.head, user: state.user, files, items } : undefined
   return { ...state, files, items }
+}
+// A clean cached HEAD fully determines the content; saveFiles still re-checks branch, ownership, cleanliness and HEAD.
+function cachedState(head) {
+  if (!cache || cache.head !== head) return null
+  try {
+    const cfg = JSON.parse(readFileSync(join(dataDir(), 'git.json'), 'utf8'))
+    if (cfg.root !== cache.root || cfg.users?.[cfg.root] !== cache.user) return null
+  } catch { return null }
+  return { root: cache.root, head: cache.head, user: cache.user, files: cache.files, items: cache.items }
+}
+const rank = new Map(Object.keys(parents).map((type, i) => [type, i]))
+const managedRoots = ['projects', 'requirements', 'issues', 'knowledge', '.specflow']
+function advance(from, head, changes, updated, removed) {
+  const base = cache
+  if (!base || base.head !== from) { cache = undefined; return }
+  let files = { ...base.files }
+  for (const [path, content] of Object.entries(changes)) {
+    if (path.endsWith('.b64') || path.startsWith('users/')) continue
+    if (!managedRoots.includes(path.split('/')[0]) || !/\/.+\.(?:json|md|txt)$/i.test(path) || path.includes('/assets/') || (content !== null && typeof content !== 'string')) { cache = undefined; return }
+    if (content === null) delete files[path]
+    else files[path] = content
+  }
+  files = Object.fromEntries(Object.entries(files).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0))
+  const map = new Map(base.items.map(x => [x.code, x]))
+  for (const code of removed) map.delete(code)
+  for (const x of updated) map.set(x.code, x)
+  const items = [...map.values()].sort((a, b) => rank.get(a.type) - rank.get(b.type) || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
+  cache = { key: `${base.root}:${head}`, root: base.root, head, user: base.user, files, items }
 }
 
 const front = /^\uFEFF?---\r?\n(?:[^\n]*\n)*?---[ \t]*(?:\r?\n|$)/
@@ -302,10 +331,11 @@ function guard(root, path, known) {
 }
 
 export function mutate(data) {
-  const { root, writable, head, user, files, items } = snapshot()
-  check(root && writable, '未打开仓库或分支只读')
+  const fast = typeof data.head === 'string' ? cachedState(data.head) : null
+  const { root, writable, head, user, files, items } = fast || snapshot()
+  if (!fast) check(root && writable, '未打开仓库或分支只读')
   check(typeof data.head === 'string' && data.head === head, '版本已变化，请刷新')
-  const changes = {}, updated = []
+  const changes = {}, updated = [], removed = []
   let updatedRefs = 0
   const index = new Map(items.map(x => [x.code, x]))
   const now = new Date().toISOString()
@@ -371,6 +401,7 @@ export function mutate(data) {
       check(['case','group','run','igroup'].includes(target?.type), '只能删除已有的用例、分组或运行记录')
       const orphans = target.type === 'case' ? items.filter(x => x.type === 'run' && x.parent === target.code) : []
       const dropped = new Set([target, ...orphans])
+      for (const x of dropped) removed.push(x.code)
       const remaining = items.filter(x => !dropped.has(x)).map(x => {
         if (target.type === 'group' && x.type === 'case' && x.parent === target.parent && x.group === target.code) {
           const ungrouped = { ...x, group: '' }
@@ -489,7 +520,9 @@ export function mutate(data) {
     default: throw Error('不支持的操作')
   }
   const paths = Object.keys(changes)
+  if (fast && !paths.length) check(gitState().writable, '未打开仓库或分支只读')
   const saved = paths.length && saveFiles(changes, head, `SpecFlow: ${data.op} ${updated[0]?.code ?? ''}`.trim())
+  if (saved && saved.head !== head) advance(head, saved.head, changes, updated, removed)
   const item = updated.find(x => x.code === data.code) ?? updated[0] ?? null
   const path = data.op === 'doc' ? data.path : item?.path ?? paths[0] ?? null
   return { head: saved?.head ?? gitState().head, paths, items: updated, item, path, updatedRefs }

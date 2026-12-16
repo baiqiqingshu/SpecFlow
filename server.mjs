@@ -1,26 +1,32 @@
 ﻿import {createServer} from 'node:http'
 import {execFile} from 'node:child_process'
-import {readFileSync, mkdtempSync, writeFileSync, rmSync} from 'node:fs'
+import {readFileSync, existsSync, mkdtempSync, writeFileSync, rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {execFileSync} from 'node:child_process'
+import {appRoot, homeDir, dataDir, isRelease, config} from './core/config.mjs'
+import {ensureDemo} from './demo.mjs'
+import {handleBridge} from './core/bridge.mjs'
 
+const appDir=appRoot()
 let archive
 function installer() {
   if(archive) return archive
   const dir=mkdtempSync(join(tmpdir(),'sf-package-'))
   try {
-    const {version}=JSON.parse(readFileSync('package.json','utf8'))
+    const {version}=JSON.parse(readFileSync(join(appDir,'package.json'),'utf8'))
+    const skills=isRelease()?join(homeDir(),'skills','sf'):join(appDir,'.agents','skills','sf')
     writeFileSync(join(dir,'package.json'),JSON.stringify({name:'specflow-setup',version,bin:{'specflow-setup':'install-sf.mjs'}}))
-    writeFileSync(join(dir,'instance.json'),JSON.stringify({version,root:process.cwd(),node:process.execPath}))
+    writeFileSync(join(dir,'instance.json'),JSON.stringify({version,root:appDir,node:process.execPath,skills}))
     writeFileSync(join(dir,'install-sf.mjs'),readFileSync('install-sf.mjs','utf8').replaceAll('\r\n','\n'),{mode:0o755})
     archive=execFileSync('tar',['-czf','-','-C',dir,'.'])
     return archive
   } finally { rmSync(dir,{recursive:true,force:true}) }
 }
 import {dispatch} from './core/dispatch.mjs'
+import {gitState} from './core/git.mjs'
 
-const value=process.env.SPECFLOW_PORT??'42731'
+const value=process.env.SPECFLOW_PORT??String(config().port??42731)
 const port=Number(value)
 if(!/^[1-9][0-9]{3,4}$/.test(value)||port<1024||port>65535){
   console.error('SPECFLOW_PORT 无效：请使用 1024 至 65535 的十进制整数，不含空格、符号或前导零。')
@@ -37,7 +43,8 @@ if(lan && !token?.trim()){
   process.exit(1)
 }
 const authority=`${host}:${port}`,origin=`http://${authority}`
-const types={html:'text/html',css:'text/css',mjs:'text/javascript'}
+const types={html:'text/html',css:'text/css',mjs:'text/javascript',js:'text/javascript',svg:'image/svg+xml',ico:'image/x-icon',png:'image/png'}
+const webDir=join(appDir,'web')
 const server=createServer(async(req,res)=>{
   const send=(status,obj)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(obj))}
   res.setHeader('Cache-Control','no-store')
@@ -62,7 +69,21 @@ const server=createServer(async(req,res)=>{
       const chunks=[];let size=0
       for await(const c of req){if((size+=c.length)>16*1024*1024)return send(413,{error:'请求超过16MiB'});chunks.push(c)}
       const {action,data}=JSON.parse(Buffer.concat(chunks).toString())
+      if(action==='quit'){
+        send(200,{result:'bye'})
+        return setTimeout(()=>process.exit(0),100)
+      }
       return send(200,{result:dispatch(action,data)??null})
+    }
+    if(url.pathname.startsWith('/bridge/')){
+      let body
+      if(req.method==='POST'){
+        const chunks=[];let size=0
+        for await(const c of req){if((size+=c.length)>16*1024*1024)return send(413,{error:'请求超过16MiB'});chunks.push(c)}
+        const text=Buffer.concat(chunks).toString()
+        body=text?JSON.parse(text):undefined
+      }
+      return await handleBridge(req,res,url,body)
     }
     if(req.method==='GET' && url.pathname==='/sf-install.tgz') {
       const body=installer()
@@ -70,8 +91,8 @@ const server=createServer(async(req,res)=>{
       return res.end(body)
     }
     const path=url.pathname==='/'?'/index.html':url.pathname
-    if(req.method!=='GET'||!/^\/[a-zA-Z0-9_-]+\.(html|css|mjs)$/.test(path))return send(404,{error:'不存在'})
-    const body=readFileSync('web'+path)
+    if(req.method!=='GET'||!/^\/[a-zA-Z0-9_-]+\.(html|css|mjs|js|svg|ico|png)$/.test(path)||!existsSync(join(webDir,path)))return send(404,{error:'不存在'})
+    const body=readFileSync(join(webDir,path))
     res.writeHead(200,{'Content-Type':types[path.split('.').pop()]+'; charset=utf-8'});res.end(body)
   }catch(e){send(400,{error:e.message})}
 })
@@ -85,6 +106,11 @@ server.listen(port,host,()=>{
     console.log(`SpecFlow 端口可用：${authority}`)
     return server.close()
   }
+  if(config().demo) try {
+    const demo=ensureDemo(dataDir())
+    if(!demo.created && !gitState().root) dispatch('open',{root:demo.root,user:'demo',branch:demo.branch})
+    console.log(`示例仓库：${demo.root}`)
+  } catch(e) { console.error(`加载示例失败：${e.message}`) }
   console.log(`SpecFlow  ${origin}  | Ctrl+C 停止`)
   if(lan) console.warn('仅限可信内网：使用 http://服务器地址:'+port+'/?token=访问令牌 。共享单一工作树，串行写入，用户标识由服务器统一配置。')
   if(!lan && process.argv[2]==='--open-browser'){
