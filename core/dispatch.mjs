@@ -12,12 +12,12 @@ process.chdir(appRoot)
 const workflows=JSON.parse(read('workflows.json','utf8').replace(/^\uFEFF/,''))
 export function dispatch(action,data={}) {
   switch(action){
-    case 'state': return {...snapshot(),roots:roots(),appRoot,workflows}
+    case 'state': return {...snapshot(data.heavy===false?'none':data.light===false?'fresh':'cached'),roots:roots(),appRoot,workflows}
     case 'list': {
       const {root,branch,head,writable,items}=snapshot()
       return {root,branch,head,writable,items}
     }
-    case 'mutate': return mutate(data) ?? {head:gitState().head}
+    case 'mutate': return mutate(data) ?? {head:gitState('none').head}
     case 'attachment': return attachment(data)
     case 'assetsList': return assetsList(data)
     case 'assetRead': return assetRead(data)

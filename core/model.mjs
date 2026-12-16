@@ -195,8 +195,8 @@ function validate(items) {
 }
 
 let cache
-export function snapshot() {
-  const state = gitState()
+export function snapshot(mode = 'none') {
+  const state = gitState(mode)
   // readFiles reads the working tree, so never cache uncommitted edits.
   const cacheKey = state.root && state.head && !state.dirty ? `${state.root}:${state.head}` : null
   if (cacheKey && cache?.key === cacheKey) return { ...state, files: cache.files, items: cache.items }
@@ -520,10 +520,11 @@ export function mutate(data) {
     default: throw Error('不支持的操作')
   }
   const paths = Object.keys(changes)
-  if (fast && !paths.length) check(gitState().writable, '未打开仓库或分支只读')
+  if (fast && !paths.length) check(gitState('none').writable, '未打开仓库或分支只读')
   const saved = paths.length && saveFiles(changes, head, `SpecFlow: ${data.op} ${updated[0]?.code ?? ''}`.trim())
   if (saved && saved.head !== head) advance(head, saved.head, changes, updated, removed)
   const item = updated.find(x => x.code === data.code) ?? updated[0] ?? null
   const path = data.op === 'doc' ? data.path : item?.path ?? paths[0] ?? null
-  return { head: saved?.head ?? gitState().head, paths, items: updated, item, path, updatedRefs }
+  const { prevHead, commit, unpushed, unpushedAll, ahead } = saved || {}
+  return { head: saved?.head ?? head, paths, items: updated, item, path, updatedRefs, removed, prevHead: prevHead ?? head, ...(saved ? { commit, unpushed, unpushedAll, ahead } : {}) }
 }

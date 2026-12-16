@@ -26,7 +26,7 @@ function csc() {
 const app = await build()
 rmSync(stage, {recursive: true, force: true})
 mkdirSync(stage, {recursive: true})
-execFileSync(csc(), ['/nologo', '/target:winexe', '/optimize+', '/codepage:65001', '/r:System.dll', '/r:System.Windows.Forms.dll', `/out:${join(stage, 'SpecFlow.exe')}`, join(root, 'launcher', 'SpecFlow.cs')], {stdio: 'inherit'})
+execFileSync(csc(), ['/nologo', '/target:winexe', '/optimize+', '/codepage:65001', '/r:System.dll', '/r:System.Windows.Forms.dll', `/win32icon:${join(root, 'launcher', 'icon.ico')}`, `/out:${join(stage, 'SpecFlow.exe')}`, join(root, 'launcher', 'SpecFlow.cs')], {stdio: 'inherit'})
 writeFileSync(join(stage, 'config.json'), JSON.stringify({demo: true, port: 42731, io: 'native', python: 'python', gitPath: '', openbitfun: {enabled: true}}, null, 2) + '\n')
 cpSync(app, join(stage, 'app'), {recursive: true})
 

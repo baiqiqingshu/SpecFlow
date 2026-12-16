@@ -45,7 +45,7 @@ export async function desktopCommand(cmd,args){
   if(cmd==='note'){
     const text=rest.join(' ').trim()
     if(!text) throw Error('用法: node cli.mjs note <AR编号> "进度文字"')
-    const state=dispatch('state'),item=find(state.items,code)
+    const state=dispatch('state',{heavy:false}),item=find(state.items,code)
     if(item.type!=='ar') throw Error('note 仅支持 AR 编号')
     writable(state)
     const path=item.path.replace(/[^/]+$/,'progress.md')

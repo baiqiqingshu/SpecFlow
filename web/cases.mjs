@@ -404,7 +404,7 @@ export function render(el,ctx) {
       try {
         const data = build()
         if (!data) return
-        const r = await ctx.api('mutate',{...data,head:sr.head})
+        const r = await ctx.mutate(data)
         sr.head = r.head
         const got = new Map(list(r.items).map(x=>[x.code,x]))
         if (got.size) {
