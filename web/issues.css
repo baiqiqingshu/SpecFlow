@@ -90,3 +90,43 @@
   .is-checks label { min-height:44px }
   .is-gops { display:flex }
 }
+
+/* ---- 六段式文档卡片 ---- */
+.is-secs { display:grid; gap:var(--gap) }
+.is-sec { padding-bottom:0; overflow:hidden }
+.is-sec>.is-bar:has(h3) { padding-bottom:4px; margin-bottom:0 }
+.is-sec h3 { display:flex; align-items:center; gap:6px; margin:0; font-size:14px; flex-wrap:wrap }
+.is-sec h3 small { font-weight:400 }
+.is-dot { flex:none; width:9px; height:9px; border-radius:50%; background:#cfd6e2; box-shadow:0 0 0 2px #f1f4f9 }
+.is-sec[data-fill=full] .is-dot { background:#16a36a; box-shadow:0 0 0 2px #e5f7ef }
+.is-sec[data-fill=empty] .is-dot { background:#f0a43a; box-shadow:0 0 0 2px #fff1dc }
+.is-sec.is-editing { box-shadow:0 0 0 2px var(--accent) inset }
+.is-sst { font-size:12px; color:var(--muted); margin-right:4px }
+.is-sst[data-state=saving] { color:var(--accent) }
+.is-sst[data-state=saved] { color:#087554 }
+.is-sst[data-state=dirty] { color:#93460d }
+.is-sst button { min-height:24px; padding:1px 8px; font-size:12px; color:#973c1a; border-color:#e8b9a5; background:#fff4ee }
+/* 复用 .sf-docs 的编辑器/正文样式，但不继承其整页网格布局 */
+.is-sbody.sf-docs { display:block; height:auto; grid-template-columns:none; grid-template-rows:none; margin:0; padding:0; min-height:0 }
+.is-sbody.sf-docs .sd-md { padding:6px 10px; min-height:0; max-height:none; border-radius:0; font-size:13.5px; line-height:1.6 }
+.is-sec:not(.is-editing) .is-sbody .sd-md { cursor:text; max-height:420px; overflow:auto }
+.is-sec.is-editing .is-sbody .sd-md { min-height:120px; max-height:60vh }
+.is-sec.is-editing .is-sbody .sd-source { min-height:140px; max-height:60vh }
+.is-sbody.sf-docs .sd-format { padding:3px 6px; border-top:1px solid var(--line) }
+.is-sbody.sf-docs .sd-format button { min-height:26px }
+.is-sbody>.is-empty { margin:6px; padding:8px; cursor:default }
+.is-sec:not(.is-editing) .is-sbody>.is-empty { cursor:pointer }
+/* 其他文档折叠区 */
+.is-other>summary { cursor:pointer; font-weight:600; color:var(--deep); font-size:13px; padding:2px 0 }
+.is-other[open]>summary { margin-bottom:4px }
+.is-other>.is-bar { border-top:1px solid var(--line); padding-top:4px }
+/* 列表节点进度小标记与筛选 */
+.is-prog { flex:none; display:inline-flex; gap:2px; align-items:center }
+.is-prog i { width:6px; height:6px; border-radius:50%; border:1px solid #b9c3d3; box-sizing:border-box; background:transparent }
+.is-prog i.on { background:var(--accent); border-color:var(--accent) }
+.issues label.is-chk { display:flex; align-items:center; gap:6px; margin-top:5px; font-size:12px; color:var(--muted); font-weight:400; cursor:pointer }
+.is-chk input { width:auto; margin:0 }
+.issues svg { flex:none; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round }
+.issues .is-meta select { width:auto }
+.is-sec>.is-bar { gap:4px }
+.is-sec .is-tools>button[data-sec=copy] { padding:3px 5px }

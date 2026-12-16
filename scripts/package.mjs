@@ -55,7 +55,10 @@ copy('demo', 'demo')
 }
 
 mkdirSync(join(stage, 'docs'))
-for (const doc of ['安装与使用.md', 'usage.md', 'demo.md']) copy(`docs/${doc}`, `docs/${doc}`)
+for (const doc of ['安装与使用.md', 'contract.md']) {
+  if (existsSync(join(root, 'docs', doc))) copy(`docs/${doc}`, `docs/${doc}`)
+  else warn(`缺少 docs/${doc}，已跳过`)
+}
 
 writeFileSync(join(stage, 'README.txt'), `SpecFlow ${version} 快速开始（Windows x64）\r
 \r

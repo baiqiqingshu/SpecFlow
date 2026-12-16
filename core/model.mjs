@@ -3,22 +3,22 @@ import { lstatSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { gitState, readAttachment, readFiles, saveFiles, gitList, readAsset, inAssetsPath } from './git.mjs'
 import { dataDir } from './config.mjs'
+import { docKinds } from './doctypes.mjs'
 
 const parents = { project: '', ir: '', sr: 'ir', ar: 'sr', group: 'ar', case: 'ar', run: 'case', issue: '', igroup: '' }
-const spec = {
-  index: '规范索引', rules: '项目规则', debt: '技术债', evolution: '演进记录', architecture: '架构设计', database: '数据库设计',
-  features: '功能清单', examples: '示例', cases: '测试用例', 'business-rules': '业务规则'
-}
+const sections = (title, lines) => `# ${title}\n\n` + lines.map(([h, hint]) => `## ${h}\n\n${hint}\n`).join('\n')
 const defaults = {
-  database: `# 数据库设计
+  index: sections('项目总览', [['概述', '项目是什么、服务谁、解决什么问题。'], ['规范索引', '列出本项目 spec 文档与关键外部资料的入口。'], ['项目规则', '工程约束、命名与验证方式；注明来源与适用范围。'], ['术语', '领域术语与缩写。']]),
+  architecture: sections('架构与数据库', [['架构概述', '组件、数据流、外部依赖与模块边界。'], ['模块说明', '各模块职责与对外接口。']]) + `
+## 数据库设计
 
-## 数据库概述
+### 数据库概述
 
 - 类型：待填写
 - 版本：待填写
 - 字符集：待填写
 
-## 表清单
+### 表清单
 
 | 表名 | 说明 | 主要用途 |
 | --- | --- | --- |
@@ -26,9 +26,9 @@ const defaults = {
 
 请按实际表清单替换示例，每张表单独写一节。
 
-## user（用户表，示例）
+### user（用户表，示例）
 
-### 表结构
+#### 表结构
 
 | 字段名 | 类型 | 必填 | 默认值 | 说明 |
 | --- | --- | --- | --- | --- |
@@ -36,21 +36,30 @@ const defaults = {
 | username | VARCHAR(64) | 是 | 无 | 登录名 |
 | nickname | VARCHAR(64) | 否 | NULL | 显示昵称 |
 
-### 主键
+#### 主键
 
 id
 
-### 索引
+#### 索引
 
 唯一索引 uk_user_username（username），防止登录名重复。
 
-### 外键
+#### 外键
 
 无。
-`
+`,
+  features: sections('功能与业务规则', [['功能清单', '按模块列出功能及其状态。'], ['业务规则', '已批准的业务规则；注明来源、生效范围与确认人。'], ['示例', '典型输入、输出与边界场景。']]),
+  evolution: sections('演进与技术债', [['演进记录', '重要变更、决策与时间。'], ['技术债清单', '来源、影响、优先级、负责人、期限、偿还方案与验证条件。']]),
+  requirement: sections('需求说明', [['背景', '为什么做，来源与业务价值。'], ['范围', '本次做什么、不做什么。'], ['验收标准', '可验证的结果，与 AR 的 AC 对应。']]),
+  design: sections('设计方案', [['方案', '整体思路与关键取舍。'], ['接口', '对外接口、数据结构与交互。'], ['数据', '库表、配置与迁移。'], ['风险', '风险、回滚与待确认项。']]),
+  delivery: sections('交付说明', [['交付内容', '变更清单与涉及仓库、版本。'], ['验证结果', '逐条 AC 的实测结果与证据；失败与未测显式标注。'], ['规范变更', '需要同步到项目 spec 的规则、架构或数据库变更。']]),
+  phenomenon: sections('问题现象', [['复现步骤', '环境、前置条件与操作步骤。'], ['实际结果', '实际出现的现象，附日志或截图。'], ['期望结果', '应当出现的行为。'], ['影响范围', '受影响的功能、用户与严重程度。']]),
+  cause: sections('问题原因', [['根因', '问题产生的直接与根本原因。'], ['证据', '日志、代码位置、复现数据。'], ['触发条件', '什么情况下会出现。']]),
+  solution: sections('处理方案', [['修复方案', '准备如何修复，备选方案与取舍。'], ['改动点', '涉及的模块、文件与配置。'], ['风险', '兼容性、回归范围与回滚。']]),
+  'test-steps': sections('测试步骤', [['前置条件', '环境、账号与数据。'], ['验证步骤', '逐步操作。'], ['预期结果', '每步应观察到的结果。'], ['回归范围', '需要一并回归的功能。']]),
+  'delivery-report': sections('交付实施报告', [['实施过程', '实际做了什么，涉及仓库与版本。'], ['发布', '发布顺序、配置变更与负责人。'], ['回滚', '回滚条件与步骤。'], ['验证结论', '线上或测试环境的验证结果。']]),
+  'update-report': sections('项目文档与用例更新报告', [['项目文档更新', '需要或已经更新的项目 spec 及章节。'], ['用例更新', '新增、修改、删除的测试用例及编号。'], ['未同步项', '暂未同步的内容与原因。']])
 }
-const arDocs = { requirement: '需求说明', design: '设计方案', delivery: '交付说明', 'spec-delta': '规范变更' }
-const issueDocs = { plan: '实施方案', delivery: '交付结果', 'cases-delta': '测试用例变更' }
 const uploadLimit = 8 * 1024 * 1024
 const templates = '.specflow/templates'
 const fields = ['parent','group','externalId','status','module','steps','expected','example','result','evidence']
@@ -130,7 +139,7 @@ function normalize(input, index) {
   check(typeof type === 'string' && Object.hasOwn(parents, type), '无效类型')
   const item = { id: key(id), type, code: key(input.code), title: string(input.title, '标题', true).trim() }
   for (const field of fields) item[field] = string(input[field] ?? '', field)
-  if (type === 'group') check(!item.group && input.parentCase === undefined && input.attachments === undefined, '分组不支持嵌套、上级用例或附件')
+  if (type === 'group') check(input.parentCase === undefined && input.attachments === undefined, '分组不支持上级用例或附件')
   item.mode = input.mode || 'standard'
   check(['light','standard','strict'].includes(item.mode), '无效项目模式')
   if (type === 'ar' || type === 'issue') item.projectIds = list(input.projectIds ?? [])
@@ -174,6 +183,17 @@ function validate(items) {
         if (!current.parent) break
         current = index.get(current.parent)
         check(current?.type === 'igroup', `${x.code} 父编号无效`)
+      }
+    }
+    if (x.type === 'group' && x.group) {
+      const chain = new Set([x.code])
+      let current = x
+      while (current.group) {
+        const up = index.get(current.group)
+        check(up?.type === 'group' && up.parent === x.parent, `${x.code} 上级分组必须是同一 AR 下的分组`)
+        check(!chain.has(up.code), `${x.code} 上级分组不能成环`)
+        chain.add(up.code)
+        current = up
       }
     }
     if (x.type !== 'case') continue
@@ -298,6 +318,34 @@ export function assetsList({ code }) {
   }
   return { assets: result }
 }
+const assetOwnerTypes = ['project', 'ar', 'issue']
+export function assetsAll({ project } = {}) {
+  const snap = snapshot()
+  check(project === undefined || project === '' || typeof project === 'string', 'project 格式错误')
+  let owners = snap.items.filter(x => assetOwnerTypes.includes(x.type))
+  if (project) {
+    check(owners.some(x => x.type === 'project' && x.code === project), '项目不存在')
+    owners = owners.filter(x => x.type === 'project' ? x.code === project : x.projectIds?.includes(project))
+  }
+  const order = { project: 0, ar: 1, issue: 2 }
+  owners.sort((a, b) => order[a.type] - order[b.type])
+  const groups = new Map(owners.map(o => [o.code, {
+    owner: { code: o.code, type: o.type, title: o.title }, base: `${assetsRootDir(o)}/assets/`, assets: []
+  }]))
+  const byBase = new Map([...groups.values()].map(g => [g.base, g]))
+  const baseOf = /^(projects\/[^/]+\/spec\/assets\/|requirements\/[^/]+\/[^/]+\/[^/]+\/assets\/|issues\/[^/]+\/assets\/)/
+  for (const prefix of ['projects/', 'requirements/', 'issues/']) {
+    for (const path of gitList(prefix)) {
+      const group = inAssetsPath(path) && byBase.get(path.match(baseOf)?.[1])
+      if (!group) continue
+      const stat = lstatSync(join(snap.root, path), { throwIfNoEntry: false })
+      if (!stat?.isFile()) continue
+      const rel = path.slice(group.base.length)
+      group.assets.push({ path, rel, name: rel.slice(rel.lastIndexOf('/') + 1), size: stat.size, binary: !/\.(?:json|md|txt|csv|sql|xml|svg)$/i.test(path) })
+    }
+  }
+  return { groups: [...groups.values()] }
+}
 export function assetRead({ path }) {
   check(ownerOfAsset(snapshot().items, path), 'assets 目录的所有者不存在')
   return readAsset(path)
@@ -364,11 +412,11 @@ export function mutate(data) {
   }
   function initialize(item) {
     const project = item.type === 'project' ? item.code : item.projectIds[0]
-    const docs = item.type === 'project' ? spec : item.type === 'issue' ? issueDocs : arDocs
-    for (const [name, title] of Object.entries(docs)) {
+    for (const { key: name, title } of docKinds[item.type]) {
       const path = `${directory(item)}/${item.type === 'project' ? 'spec/' : ''}${name}.md`
       const local = project && files[`projects/${project}/templates/${name}.md`]
-      const body = (local ?? files[`${templates}/${name}.md`])?.replace(front, '') ?? defaults[name] ?? `# ${item.title} · ${title}\n`
+      const body = (local ?? files[`${templates}/${name}.md`])?.replace(front, '') ?? defaults[name] ?? `# ${item.title} · ${title}
+`
       put(path, documentText(path, undefined, body, user, now))
     }
   }
@@ -403,8 +451,8 @@ export function mutate(data) {
       const dropped = new Set([target, ...orphans])
       for (const x of dropped) removed.push(x.code)
       const remaining = items.filter(x => !dropped.has(x)).map(x => {
-        if (target.type === 'group' && x.type === 'case' && x.parent === target.parent && x.group === target.code) {
-          const ungrouped = { ...x, group: '' }
+        if (target.type === 'group' && (x.type === 'case' || x.type === 'group') && x.parent === target.parent && x.group === target.code) {
+          const ungrouped = { ...x, group: target.group || '' }
           record(ungrouped, true)
           return ungrouped
         }
@@ -499,15 +547,20 @@ export function mutate(data) {
         }
         if (rename) {
           const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-          const pattern = new RegExp(`(assets/${esc(fromRel)})(?=$|[\\s"'\\]\\)>},;]|/)`, 'g')
+          const tail = `(?=$|[\\s"'\\]\\)>},;]|/)`
+          // 完整路径引用（任何文档，跨所有者）；同所有者的 assets/<rel> 相对引用只在所有者目录内改写。
+          // 编辑器按百分号编码写入引用（空格、括号、% 等），因此原始与编码两种写法都要匹配，新路径统一按编码写回。
+          const enc = x => x.replace(/[\s()%<>"]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0'))
+          const alt = x => [...new Set([x, enc(x)])].sort((a, b) => b.length - a.length).map(esc).join('|')
+          const full = new RegExp(`(?<![\\w/-])(?:${alt(dirPrefix + fromRel)})${tail}`, 'g')
+          const relative = new RegExp(`(?<![\\w/-])assets/(?:${alt(fromRel)})${tail}`, 'g')
           const scope = `${ownerDir(owner)}/`
+          const moved = new Set(affected)
           for (const [mpath, text] of Object.entries(files)) {
-            if (!mpath.startsWith(scope) || !mpath.endsWith('.md')) continue
+            if (!mpath.endsWith('.md') || moved.has(mpath)) continue
             let count = 0
-            const next = text.replace(pattern, () => {
-              count++
-              return `assets/${toRel}`
-            })
+            let next = text.replace(full, () => { count++; return enc(dirPrefix + toRel) })
+            if (mpath.startsWith(scope)) next = next.replace(relative, () => { count++; return `assets/${enc(toRel)}` })
             if (next !== text) {
               put(mpath, next, true)
               updatedRefs += count
