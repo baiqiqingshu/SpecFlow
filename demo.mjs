@@ -64,10 +64,8 @@ function demo(root){
     ['design','冲突判定方案','在事务中锁定会议室，查询已确认预约。若新开始时间早于原结束时间，且新结束时间晚于原开始时间，则返回冲突；否则写入并提交。'],
     ['delivery','交付说明','## 验证结果\n\n准备两个员工账号和一间空闲的海棠厅。先执行 TC-001，再分别以其结果为起点执行 TC-002 和 TC-003，核对提示与日历记录。\n\n## 规范变更\n\n将“同一时段不可重复预约”明确为“同一会议室的已确认预约不得重叠”，允许边界相接。']
   ])
-  const igroup=add({type:'igroup',code:'IG-ROOM',title:'会议室平台问题'})
-  const igroupSub=add({type:'igroup',code:'IG-URGENT',title:'紧急修复',parent:igroup.code})
-  const issue=add({type:'issue',code:'ISS-001',title:'高峰期热门会议室提交偶发超时',status:'analyzing',projectIds:[project.code],group:igroupSub.code})
-  add({type:'issue',code:'ISS-002',title:'取消预约后日历未及时释放时段',status:'developing',projectIds:[project.code],group:igroup.code})
+  const issue=add({type:'issue',code:'ISS-001',title:'高峰期热门会议室提交偶发超时',status:'analyzing',projectIds:[project.code],reqIds:[ar.code]})
+  add({type:'issue',code:'ISS-002',title:'取消预约后日历未及时释放时段',status:'developing',projectIds:[project.code],reqIds:[sr.code]})
   documents(issue,[
     ['phenomenon','问题现象','## 复现步骤\n\n高峰期多名员工同时提交热门会议室的预约。\n\n## 实际结果\n\n偶发提交超时。\n\n## 期望结果\n\n提交在 2 秒内返回成功或冲突提示。\n\n## 影响范围\n\n热门会议室的高峰期提交。'],
     ['cause','问题原因','事务持锁期间执行了较慢的冲突查询，高峰期锁等待叠加导致超时（待用锁等待时间日志验证）。'],

@@ -1,4 +1,5 @@
-// SpecFlow 桥：轮询 SpecFlow 桌面端任务 → 创建 OpenBitFun 小应用 Agent 会话 → 回报状态。
+// SpecFlow 桥（可选的后台会话方式）：轮询 SpecFlow 桌面端 target=miniapp 的任务 → 创建 OpenBitFun 小应用 Agent 会话 → 回报状态。
+// 默认的“主会话领取”不经过本应用（见 sf-desktop 技能的 tasks claim）。
 // 小应用的 app.net.fetch 会拦截 127.0.0.1/内网地址（宿主 SSRF 过滤），因此默认经 app.shell.exec 调用 curl；net.fetch 可用时自动优先。
 (() => {
   // 由 SpecFlow「安装小应用」写入的预置配置；手动导入时为空，在界面填写即可。
@@ -6,7 +7,7 @@
   const DEFAULT_BASE = 'http://127.0.0.1:42731';
   const $ = (id) => document.getElementById(id);
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  let cfg = { base: PRESET.base || DEFAULT_BASE, token: PRESET.token || '', mode: 'project', autoFocus: true, paused: false };
+  let cfg = { base: PRESET.base || DEFAULT_BASE, token: PRESET.token || '', mode: 'assistant', autoFocus: true, paused: false };
   let tasks = [];
   let transport = '';
   let online = false;
@@ -82,20 +83,30 @@
     const name = `[SpecFlow] ${[t.code, t.workflow].filter(Boolean).join(' ') || short(t.title, 30)}`;
     const display = short(t.title || name, 60);
     try {
+      // 宿主已知限制：带 workspacePath 但无 sessionId 的 app.agent.run 会报 "workspace does not match this run"，
+      // 因此不再使用项目会话；统一走官方文档写法：ensureSession({sessionName, appDataWorkspace}) → run({sessionId, appDataWorkspace})。
+      // appDataWorkspace 用相对路径 tasks/<id>，创建与 run 两处保持一致。
+      const dir = 'tasks/' + safeId(t.id);
+      const prompt = buildPrompt(t, false);
+      const msg = (e) => String(e && e.message || e);
+      const errs = [];
       let r = null;
-      const wantProject = cfg.mode === 'project' && t.cwd;
-      if (wantProject) {
+      // 路径一：ensureSession（不传 sessionId）创建 → run
+      // 路径二（路径一任一步失败后）：createSession 显式新建 → run
+      const paths = [['ensureSession', 'ensureSession'], ['createSession', 'createSession']];
+      for (const [label, fn] of paths) {
         try {
-          r = await app.agent.run(buildPrompt(t, true), { sessionName: name, displayText: display, workspacePath: t.cwd });
-          rec.workspace = t.cwd; rec.kind = '项目会话';
-        } catch (e) { rec.message = '项目会话不可用，已降级为助理会话：' + String(e && e.message || e); r = null; }
+          if (typeof app.agent[fn] !== 'function') throw new Error('宿主未提供 app.agent.' + fn);
+          const s = await app.agent[fn]({ sessionName: name, appDataWorkspace: dir });
+          if (!s || !s.sessionId) throw new Error(fn + ' 未返回 sessionId');
+          r = await app.agent.run(prompt, { sessionId: s.sessionId, sessionName: name, displayText: display, appDataWorkspace: dir });
+          if (!r || !r.sessionId) throw new Error('run 未返回 sessionId');
+          if (errs.length) rec.message = '首选路径失败，已改用 ' + label + '：' + errs.join('；');
+          break;
+        } catch (e) { r = null; errs.push(label + ' 路径：' + msg(e)); }
       }
-      if (!r) {
-        const dir = 'tasks/' + safeId(t.id);
-        const s = await app.agent.createSession({ sessionName: name, appDataWorkspace: dir });
-        r = await app.agent.run(buildPrompt(t, false), { sessionId: s.sessionId, sessionName: name, displayText: display, appDataWorkspace: dir });
-        rec.appDataWorkspace = dir; rec.kind = '助理会话';
-      }
+      if (!r) throw new Error(errs.join('；') + '（若仍失败请改用 SpecFlow 的“主会话领取”）');
+      rec.appDataWorkspace = dir; rec.kind = '助理会话';
       rec.sessionId = r.sessionId; rec.turnId = r.turnId;
       await report(t.id, { state: 'running', sessionId: rec.sessionId, message: rec.kind + (rec.message ? '；' + rec.message : '') });
       if (cfg.autoFocus) focus(rec, true);
@@ -206,7 +217,7 @@
     $('pull').onclick = async () => { setErr(''); try { const n = await pollOnce(0); if (!n) setErr('暂无新任务'); } catch (e) { setOnline(false, e.message); } };
     $('save').onclick = async () => {
       cfg.base = norm($('base').value.trim()) || DEFAULT_BASE; cfg.token = $('token').value.trim();
-      cfg.mode = $('mode').value; cfg.autoFocus = $('autoFocus').checked; transport = '';
+      cfg.autoFocus = $('autoFocus').checked; transport = '';
       await saveCfg(); $('cfgMsg').textContent = '已保存'; render();
     };
     $('ping').onclick = async () => {
@@ -217,7 +228,7 @@
   }
   async function init() {
     await load(); bind(); render();
-    $('base').value = cfg.base; $('token').value = cfg.token; $('mode').value = cfg.mode; $('autoFocus').checked = cfg.autoFocus;
+    $('base').value = cfg.base; $('token').value = cfg.token; $('autoFocus').checked = cfg.autoFocus;
     if (!cfg.token) $('cfg').hidden = false;
     try { app.agent.onEvent(onAgentEvent); } catch {}
     try { await app.chat.claimComposer({ composer: { placeholder: '向当前 SpecFlow 任务会话补充指令…' }, welcome: { title: 'SpecFlow 任务会话', description: '在“任务”列表点“打开会话”，即可在此观察 Agent 执行并随时输入补充指令。', suggestions: [] } }); app.chat.onUserMessage(onUserMessage); } catch {}

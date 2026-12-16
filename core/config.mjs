@@ -2,7 +2,7 @@ import {existsSync,readFileSync} from 'node:fs'
 import {join,resolve} from 'node:path'
 import {fileURLToPath} from 'node:url'
 
-const defaults={demo:false,port:42731,io:'native',python:'python',gitPath:'',openbitfun:{enabled:true}}
+const defaults={demo:false,port:42731,io:'native',python:'python',gitPath:'',openbitfun:{enabled:true,autoSync:true}}
 let cached
 const base=resolve(fileURLToPath(new URL('../',import.meta.url)))
 const release=!existsSync(join(base,'server.mjs'))

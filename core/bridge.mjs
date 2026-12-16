@@ -1,12 +1,15 @@
 // OpenBitFun 桥接：SpecFlow 桌面端 → OpenBitFun 小应用的任务通道。
-// dispatch 动作：bridgeEnqueue / bridgeStatus / bridgeInfo / bridgeClear；HTTP：server.mjs 将 /bridge/* 转交 handleBridge。
+// 任务有两种目标：session（默认，由 OpenBitFun 主会话经 CLI `tasks claim` 领取）与 miniapp（由“SpecFlow 桥”小应用轮询）。
+// dispatch 动作：bridgeEnqueue / bridgeStatus / bridgeInfo / bridgeClear；HTTP：server.mjs 将 /bridge/* 转交 handleBridge
+// （ping / poll[仅 miniapp] / claim[session] / list[session] / report）。
 import {randomBytes,randomUUID,timingSafeEqual} from 'node:crypto'
 import {mkdirSync,readFileSync,renameSync,writeFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {config,dataDir} from './config.mjs'
 
-const MAX_PENDING=50,MAX_KEEP=200,MAX_PROMPT=256*1024,LEASE_MS=90*1000,ONLINE_MS=15*1000,MAX_WAIT=20
-const STATES=['pending','running','done','failed']
+const MAX_PENDING=50,MAX_KEEP=200,MAX_PROMPT=256*1024,LEASE_MS=90*1000,ONLINE_MS=15*1000,MAX_WAIT=20,SESSION_TTL=24*3600*1000
+const STATES=['pending','claimed','running','done','failed']
+const TARGETS=['session','miniapp']
 const file=()=>join(dataDir(),'bridge.json')
 let state
 const waiters=new Set()
@@ -19,7 +22,10 @@ function load(){
   const fresh=!/^[\w-]{24,}$/.test(saved.token||'')
   state={token:fresh?randomBytes(24).toString('base64url'):saved.token,tasks:Array.isArray(saved.tasks)?saved.tasks:[]}
   let changed=fresh
-  for(const t of state.tasks) if(t.state==='running'&&!t.sessionId) {t.state='pending';t.startedAt=0;changed=true}
+  for(const t of state.tasks) {
+    if(!TARGETS.includes(t.target)) {t.target='miniapp';changed=true} // 升级前的任务都是小应用任务
+    if(t.target==='miniapp'&&t.state==='running'&&!t.sessionId) {t.state='pending';t.startedAt=0;changed=true}
+  }
   if(changed) save()
   return state
 }
@@ -41,40 +47,100 @@ function prune(){
 }
 function lease(){
   const now=Date.now()
-  for(const t of state.tasks) if(t.state==='running'&&!t.sessionId&&now-t.startedAt>LEASE_MS) {t.state='pending';t.startedAt=0}
+  for(const t of state.tasks){
+    if(t.target==='miniapp'&&t.state==='running'&&!t.sessionId&&now-t.startedAt>LEASE_MS) {t.state='pending';t.startedAt=0}
+    else if(t.target==='session'&&t.state==='pending'&&now-t.createdAt>SESSION_TTL) {t.state='failed';t.message='超过 24 小时未领取，已过期';t.updatedAt=t.finishedAt=now}
+  }
 }
 const clip=(v,n)=>typeof v==='string'&&v?v.slice(0,n):undefined
-const pendingOf=()=>state.tasks.filter(t=>t.state==='pending')
+const pendingOf=target=>state.tasks.filter(t=>t.state==='pending'&&(!target||t.target===target))
+const OPEN=['pending','claimed','running']
+const brief=({prompt,...t})=>({...t,promptChars:prompt.length})
+// 按完整 id 或唯一前缀（≥6 位）查找
+function find(id){
+  id=String(id||'')
+  if(!id) return
+  const hit=state.tasks.find(t=>t.id===id)
+  if(hit||id.length<6) return hit
+  const list=state.tasks.filter(t=>t.id.startsWith(id))
+  return list.length===1?list[0]:undefined
+}
 const wake=()=>{for(const w of [...waiters]) w()}
 
-export function enqueue({title,prompt,workflow,code,project,cwd,mode}={}){
+export function enqueue({title,prompt,workflow,code,project,cwd,mode,target}={}){
   load()
   if(typeof prompt!=='string'||!prompt.trim()) throw Error('提示词不能为空')
   if(prompt.length>MAX_PROMPT) throw Error('提示词过长')
-  const same=state.tasks.find(t=>(t.state==='pending'||t.state==='running')&&t.prompt===prompt&&t.code===code&&t.workflow===workflow&&t.cwd===cwd)
-  if(same) return {id:same.id,duplicate:true}
+  if(target!==undefined&&!TARGETS.includes(target)) throw Error('target 须为 session 或 miniapp')
+  target=target||'session'
+  const same=state.tasks.find(t=>OPEN.includes(t.state)&&t.target===target&&t.prompt===prompt&&t.code===code&&t.workflow===workflow&&t.cwd===cwd)
+  if(same) return {id:same.id,duplicate:true,target,...counts()}
   lease()
-  if(pendingOf().length>=MAX_PENDING) throw Error('待处理任务过多（上限 '+MAX_PENDING+'），请先在 OpenBitFun 处理或清理队列')
-  const task={id:randomUUID(),title:clip(title,120)||clip(workflow,60)||'SpecFlow 任务',prompt,workflow:clip(workflow,60),code:clip(code,60),project:clip(project,60),cwd:clip(cwd,500),mode:mode==='project'||mode==='assistant'?mode:undefined,state:'pending',createdAt:Date.now(),updatedAt:Date.now()}
+  if(pendingOf().length>=MAX_PENDING) throw Error('待处理任务过多（上限 '+MAX_PENDING+'），请先领取处理或清理队列')
+  const task={id:randomUUID(),title:clip(title,120)||clip(workflow,60)||'SpecFlow 任务',prompt,workflow:clip(workflow,60),code:clip(code,60),project:clip(project,60),cwd:clip(cwd,500),mode:mode==='project'||mode==='assistant'?mode:undefined,target,state:'pending',createdAt:Date.now(),updatedAt:Date.now()}
   state.tasks.push(task)
   prune()
   save()
-  wake()
-  return {id:task.id}
+  if(target==='miniapp') wake()
+  return {id:task.id,target,...counts()}
+}
+function counts(){
+  return {pending:pendingOf().length,pendingSession:pendingOf('session').length,pendingMiniapp:pendingOf('miniapp').length}
+}
+// 改派：仅待领取的任务可在 session / miniapp 之间切换（“改用小应用后台会话”）
+export function retarget({id,target}={}){
+  load()
+  if(!TARGETS.includes(target)) throw Error('target 须为 session 或 miniapp')
+  const task=find(id)
+  if(!task) throw Error('任务不存在')
+  if(task.state!=='pending') throw Error('任务已被领取，无法改派')
+  task.target=target;task.createdAt=task.updatedAt=Date.now()
+  save()
+  if(target==='miniapp') wake()
+  return {id:task.id,target,...counts()}
+}
+// 主会话领取：指定 id（可用前缀）或取最早的 session 待领取任务；置为 running 并返回完整任务。已被领取的任务可按 id 重新读取。
+export function claim({id,by}={}){
+  load()
+  lease()
+  let task
+  if(id){
+    task=find(id)
+    if(!task) throw Error('任务不存在')
+    if(task.target!=='session') throw Error('该任务属于小应用后台会话，不能在主会话领取')
+    if(task.state==='done'||task.state==='failed') throw Error('任务已结束：'+task.state)
+  } else task=pendingOf('session')[0]
+  if(!task) return null
+  if(task.state==='pending'){
+    const now=Date.now()
+    task.state='running';task.claimedAt=now;task.startedAt=now;task.updatedAt=now
+    const who=clip(by,60);if(who) task.claimedBy=who
+    task.message='已被主会话领取'
+    save()
+  }
+  const {id:tid,title,code,project,workflow,cwd,prompt,target,state:st,claimedAt,claimedBy,createdAt}=task
+  return {id:tid,title,code,project,workflow,cwd,prompt,target,state:st,claimedAt,claimedBy,createdAt}
+}
+// 主会话任务摘要：待领取与进行中（不含 prompt）
+export function list(){
+  load()
+  lease()
+  return state.tasks.filter(t=>t.target==='session'&&OPEN.includes(t.state)).map(brief)
 }
 export function status(){
   load()
   lease()
   const now=Date.now()
   const waiting=waiters.size>0
-  return {connected:waiting||now-lastPollAt<ONLINE_MS,lastPollAt,pending:pendingOf().length,
-    tasks:state.tasks.slice(-20).reverse().map(({prompt,...t})=>({...t,promptChars:prompt.length}))}
+  return {connected:waiting||now-lastPollAt<ONLINE_MS,lastPollAt,...counts(),
+    running:state.tasks.filter(t=>t.state==='running'||t.state==='claimed').length,
+    tasks:state.tasks.slice(-20).reverse().map(brief)}
 }
 export function clear(){
   load()
   const before=state.tasks.length
   const old=Date.now()-6*3600*1000
-  state.tasks=state.tasks.filter(t=>t.state==='pending'||t.state==='running'&&(t.updatedAt||0)>old)
+  state.tasks=state.tasks.filter(t=>t.state==='pending'||(t.state==='running'||t.state==='claimed')&&(t.updatedAt||0)>old)
   save()
   return {removed:before-state.tasks.length}
 }
@@ -120,7 +186,7 @@ export async function handleBridge(req,res,url,body){
       const max=Math.min(Math.max(parseInt(url.searchParams.get('max'))||1,1),5)
       const wait=Math.min(Math.max(Number(url.searchParams.get('wait')),0)||0,MAX_WAIT)
       const take=()=>{
-        const list=pendingOf().slice(0,max)
+        const list=pendingOf('miniapp').slice(0,max)
         const now=Date.now()
         for(const t of list) {t.state='running';t.startedAt=now;t.updatedAt=now}
         if(list.length) save()
@@ -140,10 +206,15 @@ export async function handleBridge(req,res,url,body){
       }
       return send(200,{ok:true,tasks:list,serverTime:Date.now()})
     }
+    if(path==='/bridge/claim'&&(req.method==='GET'||req.method==='POST')){
+      const data=req.method==='POST'?(body??await readBody(req)):Object.fromEntries(url.searchParams)
+      return send(200,{ok:true,task:claim(data||{}),...counts()})
+    }
+    if(path==='/bridge/list'&&req.method==='GET') return send(200,{ok:true,tasks:list(),...counts()})
     if(path==='/bridge/report'&&(req.method==='POST'||req.method==='GET')){
       let data=req.method==='POST'?(body??await readBody(req)):Object.fromEntries(url.searchParams)
       if(!data||typeof data!=='object') data={}
-      const task=state.tasks.find(t=>t.id===data.id)
+      const task=find(data.id)
       if(!task) return send(404,{error:'任务不存在'})
       if(data.state!==undefined&&!STATES.includes(data.state)) return send(400,{error:'状态无效'})
       if(data.state) task.state=data.state

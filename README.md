@@ -1,6 +1,6 @@
 # SpecFlow · 研发工作台
 
-用一个独立 Git 仓管理项目规范、需求、用例与验证记录。浏览器（桌面端用独立应用窗口）访问本机服务，保存生成本地提交；连接内网 Git 后可在个人分支协作。应用源码仓与规格数据仓是两个不同的仓库。
+用一个独立 Git 仓管理项目规范、需求、问题单、用例与验证记录；文档直接挂在需求 / 问题单 / 项目上就地查看与编辑。浏览器（桌面端用独立应用窗口）访问本机服务，保存生成本地提交；连接内网 Git 后可在个人分支协作。应用源码仓与规格数据仓是两个不同的仓库。
 
 ## 使用发布包（Windows x64）
 
@@ -15,10 +15,10 @@
 
 - `server.mjs`：本机 HTTP 服务（默认 `127.0.0.1:42731`，端口取 `SPECFLOW_PORT` 或 `config.json`），`POST /api` 分发到 `core/dispatch.mjs`；`/bridge/*` 为 OpenBitFun 桥接；`/sf-install.tgz` 提供技能安装包。
 - `core/`：Git 与规格仓读写（`git.mjs`、`model.mjs`）、上下文（`context.mjs`）、配置与路径（`config.mjs`）、文件读写转接（`fsio.mjs`）、自检（`doctor.mjs`）、桌面端联动（`bridge.mjs`、`desktop.mjs`、`install.mjs`）。
-- `web/`：浏览器端 ES 模块，入口 `main.mjs`。
+- `web/`：浏览器端 ES 模块，入口 `main.mjs`（导航：工作台、需求管理、问题单、项目管理、测试用例、技能工作流、模板管理、版本仓库、本机设置、OpenBitFun 集成、帮助）。
 - `cli.mjs`：与工作台共用同一规格仓的命令行。
 - `launcher/SpecFlow.cs`：桌面启动器，由 `csc.exe` 编译为 `SpecFlow.exe`。
-- `bridge/`、`.agents/skills/`（`sf`、`sf-desktop`）、`openbitfun-app/`、`demo/`：随包资源。
+- `bridge/`、`.agents/skills/`（`sf`、`sf-desktop`）、`openbitfun-app/`、`demo/`：随包资源。`openbitfun-app/` 是 OpenBitFun 小应用“SpecFlow 桥”，服务启动时自动安装/更新到 OpenBitFun（`config.json` 的 `openbitfun.autoSync:false` 可关闭；设置了 `SPECFLOW_PORT` 环境变量的实例不自动同步，`SPECFLOW_OPENBITFUN_AUTOSYNC=1` 强制；`SpecFlow.exe` 启动器不设置该变量，正常使用不受影响），无需手动导入。
 
 ## 源码运行与打包
 
@@ -26,7 +26,7 @@
 
 ```bat
 npm install
-npm start            :: 源码运行，数据在 .local/
+npm start            :: 源码运行，数据在 .local/（改了后台代码需重启，顶栏会提示）
 npm run sf -- list   :: CLI
 npm run build        :: esbuild 编译到 dist/app（server.mjs、cli.mjs、web/app.js、web/app.css、web/index.html）
 npm run package      :: 构建并生成 dist/SpecFlow-<版本>-win-x64.zip 与 .sha256

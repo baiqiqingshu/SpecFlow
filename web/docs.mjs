@@ -5,7 +5,7 @@ import {states} from './entities.mjs'
 
 const folds = new Map()
 let pendingEdit = null
-let lastQuery = '', lastActive = '', refocus = false, searchKey = null
+let tplQuery = '', activeDoc = null
 const lowCache = new Map()
 const reEsc = x => x.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')
 function markText(text, terms, esc) {
@@ -29,7 +29,43 @@ const docFlows = [
   [/\/spec\/index\.md$/,['spec-init','spec-update','spec-check']], [/\/spec\/evolution\.md$/,['debt','spec-update']], [/\/spec\//,['spec-update','spec-check']]
 ]
 
-export function recommend(flows, item, docName = '', path = '') {
+// 问题单六段文档 → 相关工作流（按处理顺序）。第一篇未填写的文档即「下一步」，其工作流优先推荐。
+const ISSUE_STEPS = [
+  ['phenomenon', ['reconcile','test']], ['cause', ['reconcile','review']], ['solution', ['implement','review']],
+  ['test-steps', ['test','cases']], ['delivery-report', ['delivery','deploy']], ['update-report', ['spec-update','cases']]
+]
+const ISSUE_FLOWS = ['implement','test','reconcile','delivery','spec-update']
+// 问题单状态 → 处理该阶段常用的工作流（在通用状态推荐之上加分，使问题单相关流程排在前面）
+const ISSUE_STATUS = {draft:['reconcile','test'], analyzing:['reconcile','review'], developing:['implement','test','review'],
+  suspended:['reconcile','branch'], paused:['reconcile','branch'], done:['delivery','spec-update','deploy'], archived:['archive']}
+// 与 core/model.mjs 默认模板提示句一致：原样保留的提示句不算填写；仓库自定义模板的行同样视为提示。
+const ISSUE_HINTS = {
+  phenomenon: ['环境、前置条件与操作步骤。', '实际出现的现象，附日志或截图。', '应当出现的行为。', '受影响的功能、用户与严重程度。'],
+  cause: ['问题产生的直接与根本原因。', '日志、代码位置、复现数据。', '什么情况下会出现。'],
+  solution: ['准备如何修复，备选方案与取舍。', '涉及的模块、文件与配置。', '兼容性、回归范围与回滚。'],
+  'test-steps': ['环境、账号与数据。', '逐步操作。', '每步应观察到的结果。', '需要一并回归的功能。'],
+  'delivery-report': ['实际做了什么，涉及仓库与版本。', '发布顺序、配置变更与负责人。', '回滚条件与步骤。', '线上或测试环境的验证结果。'],
+  'update-report': ['需要或已经更新的项目 spec 及章节。', '新增、修改、删除的测试用例及编号。', '暂未同步的内容与原因。']
+}
+const trivialLine = /^(?:#{1,6}(?:\s.*)?|[-*+]|\d+\.|[-*+]\s*\[[ xX]?\])$/
+function issueFilled(files, item, key) {
+  const text = files[`${item.path ? dir(item.path) : `issues/${item.code}/`}${key}.md`]
+  if (text == null) return false
+  const hints = new Set(ISSUE_HINTS[key])
+  const project = item.projectIds?.[0]
+  for (const p of [project && `projects/${project}/templates/${key}.md`, globalTemplates+key+'.md'])
+    if (p && files[p] != null) for (const l of body(files[p]).split(/\r?\n/)) if (l.trim()) hints.add(l.trim())
+  return body(text).replace(/<!--[\s\S]*?-->/g,'').split(/\r?\n/).some(l => { const t = l.trim(); return t && !hints.has(t) && !trivialLine.test(t) })
+}
+function issueNext(files, item) {
+  if (!files) return null
+  for (const [key, ids] of ISSUE_STEPS) if (!issueFilled(files,item,key))
+    return {key, ids, title:(kinds.issue || []).find(k => k.key === key)?.title || allKinds[key] || key}
+  return null
+}
+
+// files（可选，即 s.files）：问题单据此判断六段填写情况，首个未填文档对应的工作流优先；不传则跳过该项（兼容旧调用）
+export function recommend(flows, item, docName = '', path = '', files = null) {
   const hit = new Map()
   const add = (id, score, why) => {
     const h = hit.get(id) || {score:0, why:[]}
@@ -37,6 +73,9 @@ export function recommend(flows, item, docName = '', path = '') {
     if (!h.why.includes(why)) h.why.push(why)
     hit.set(id,h)
   }
+  const issue = item?.type === 'issue'
+  const next = issue ? issueNext(files,item) : null
+  if (next) next.ids.forEach((id,i) => add(id,14-i,`待补·${next.title}`))
   if (item?.type === 'project') projectFlows.forEach((id,i) => add(id,10-i,'项目规范'))
   else if (item && stateFlows[item.status === 'suspended' ? 'paused' : item.status]) {
     const st = item.status === 'suspended' ? 'paused' : item.status
@@ -44,16 +83,48 @@ export function recommend(flows, item, docName = '', path = '') {
   }
   const rule = docFlows.find(([re]) => re.test(path))
   if (rule) rule[1].forEach((id,i) => add(id,8-i,`文档·${docName || base(path)}`))
+  if (issue) {
+    ;(ISSUE_STATUS[item.status] || []).forEach((id,i) => add(id,9-i,'问题单'))
+    ISSUE_FLOWS.forEach(id => add(id,3,'问题单'))
+  }
   return flows.map((w,i) => ({w, i, score:hit.get(w.id)?.score || 0, why:hit.get(w.id)?.why || []}))
     .sort((a,b) => b.score-a.score || a.i-b.i)
 }
 
-export async function sendBridge(ctx, w, code, item, prompt) {
+// 执行：默认入队为“主会话领取”（target=session），弹出领取指令对话框；connected 时可改派给小应用后台会话。
+export async function sendBridge(ctx, w, code, item, prompt, target = 'session') {
   const project = item?.type === 'project' ? item.code : item?.projectIds?.[0] || ''
-  const res = await ctx.api('bridgeEnqueue',{title:`${w.title} · ${code}`, prompt:prompt || buildCommand(w,code,ctx.s,null), workflow:w.id, code, project})
-  let n = res?.pending ?? res?.queue
-  if (n == null) try { n = (await ctx.api('bridgeStatus')).pending } catch {}
-  ctx.toast(`已发送到 OpenBitFun，队列 ${n ?? '—'}`)
+  const res = await ctx.api('bridgeEnqueue',{title:`${w.title} · ${code}`, prompt:prompt || buildCommand(w,code,ctx.s,null), workflow:w.id, code, project, target})
+  if (target === 'miniapp') return ctx.toast(`已发送到 OpenBitFun 小应用，队列 ${res?.pendingMiniapp ?? res?.pending ?? '—'}`)
+  claimDialog(ctx, res || {})
+}
+
+function claimDialog(ctx, res) {
+  const {esc} = ctx
+  const text = res.claim || '领取 SpecFlow 任务：在 SpecFlow 应用根目录运行 node cli.mjs tasks claim 获取任务并在本会话执行，完成后按说明回报'
+  const dialog = document.createElement('dialog')
+  dialog.className = 'sd-a-dialog sd-claim'
+  dialog.setAttribute('aria-label','已加入待领取队列')
+  dialog.innerHTML = `<header><strong>${icon('file')}已加入待领取队列${res.duplicate ? '（任务已存在）' : ''}</strong><button type="button" class="sd-icon" data-close aria-label="关闭">✕</button></header>
+    <div class="sd-a-body"><p>请到想执行的 OpenBitFun 会话（<b>小舟</b>或某个<b>项目会话</b>）发送：<b>领取 SpecFlow 任务</b>。该会话的 Agent 会运行 CLI 领取并在本会话执行、回报。</p>
+      <pre>${esc(text)}</pre>
+      <p class="sd-claim-meta">当前待领取 ${res.pendingSession ?? res.pending ?? '—'} 个。需已安装 sf-desktop 技能（「OpenBitFun 集成」页可一键安装）。</p>
+      <div class="sd-pick-act"><button type="button" data-miniapp ${res.connected && res.id ? '' : 'hidden'} title="改由已连接的“SpecFlow 桥”小应用在后台会话执行">改用小应用后台会话</button><button type="button" class="sd-main" data-copy>复制领取指令</button></div></div>`
+  dialog.onclick = async e => {
+    if (e.target === dialog || e.target.closest('[data-close]')) return dialog.close()
+    try {
+      if (e.target.closest('[data-copy]')) await ctx.copy(text)
+      else if (e.target.closest('[data-miniapp]')) {
+        await ctx.api('bridgeRetarget',{id:res.id, target:'miniapp'})
+        ctx.toast('已改由小应用后台会话执行')
+        dialog.close()
+      }
+    } catch (err) { ctx.toast(err.message) }
+  }
+  dialog.onclose = () => dialog.remove()
+  document.body.append(dialog)
+  dialog.showModal()
+  dialog.querySelector('[data-copy]').focus()
 }
 
 // 前端兜底：与 core/doctypes.mjs 保持同样内容；正常情况下以 state.docKinds / state.legacyDocs 为准
@@ -83,7 +154,7 @@ const FALLBACK_LEGACY = {
   'spec-delta':'规范变更', plan:'实施方案', 'cases-delta':'测试用例变更'
 }
 let kinds = FALLBACK_KINDS, legacy = FALLBACK_LEGACY, names = {}, kindKeys = new Set(), allKinds = {}, projectSpec = {}
-// 文档中文名 / 模板集合 / 项目知识占位，全部由 docKinds 与 legacyDocs 派生
+// 文档中文名 / 模板集合 / 项目文档占位，全部由 docKinds 与 legacyDocs 派生
 function setKinds(s) {
   kinds = s.docKinds || FALLBACK_KINDS
   legacy = Array.isArray(s.legacyDocs) ? Object.fromEntries(s.legacyDocs.map(x => [x.key,x.title])) : s.legacyDocs || FALLBACK_LEGACY
@@ -95,7 +166,7 @@ function setKinds(s) {
 }
 setKinds({})
 const groups = new Map(Object.entries({
-  '.specflow':'全局配置', templates:'文档模板', projects:'项目', spec:'项目知识', requirements:'需求',
+  '.specflow':'全局配置', templates:'文档模板', projects:'项目', spec:'项目文档', requirements:'需求',
   cases:'测试用例', verification:'执行记录', attachments:'附件', rules:'规则', issues:'问题单', '~legacy':'历史文档'
 }))
 const types = {project:'项目', ir:'初始需求', sr:'系统需求', ar:'分配需求', issue:'问题单'}
@@ -199,7 +270,7 @@ function pickDialog(ctx, {title, label, options, value, ok = '确定'}) {
   })
 }
 
-function mountAssets(ctx, host, {project, current, getDocPath, onData}) {
+function mountAssets(ctx, host, {project, current, getDocPath, onData, lazy = false}) {
   const {esc, s} = ctx
   const writable = s.writable
   const mutate = data => ctx.mutate({op:'asset',...data})
@@ -378,7 +449,7 @@ function mountAssets(ctx, host, {project, current, getDocPath, onData}) {
     e.preventDefault()
     upload(g,[...e.dataTransfer.files],over(e)?.dataset.adrop ?? '')
   }
-  load()
+  if (!lazy) load()
   return {reload: load}
 }
 
@@ -393,634 +464,209 @@ const sorts = {
   created: p => timeOf(p.text,'createdAt')
 }
 let treeSort = 'name'
+const BACK = '<svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>'
+const fmtTime = t => { const d = new Date(t); return `${d.toLocaleDateString('sv')} ${d.toTimeString().slice(0,5)}` }
+const keyOk = name => /^[\p{L}\p{N}_-]{1,100}$/u.test(name) && !/^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/i.test(name)
 
-export function render(el, ctx) {
-  const {s,page,esc} = ctx
+/* ───────── 对象与文档归属（需求 / 项目 / 问题单页面共用） ───────── */
+// 对象所属页面：project → projects，issue → issues，其他（IR/SR/AR）→ needs
+export const pageOf = item => item?.type === 'project' ? 'projects' : item?.type === 'issue' ? 'issues' : 'needs'
+// 对象文档目录：项目为 spec/，AR / 问题单为对象目录；IR / SR 等没有文档目录
+export const docDirOf = item => !item?.path ? '' : item.type === 'project' ? dir(item.path)+'spec/' : ['ar','issue'].includes(item.type) ? dir(item.path) : ''
+let ownerCache = {items:null, map:null}
+function ownersMap(s) {
+  const items = s.items || []
+  if (ownerCache.items !== items) ownerCache = {items, map:new Map(items.filter(x => x.path && Object.hasOwn(types,x.type)).map(x => [dir(x.path),x]))}
+  return ownerCache.map
+}
+// 文档路径 → 所属对象（项目 spec/ 与 templates/ 归属项目）
+export function ownerOf(s, path) {
+  if (!path) return null
+  const owners = ownersMap(s)
+  return owners.get(dir(path)) || owners.get(dir(path).replace(/(?:spec|templates)\/$/,'')) || null
+}
+const firstProject = (s, o) => !o ? null : o.type === 'project' ? o : (s.items || []).find(x => x.type === 'project' && x.code === o.projectIds?.[0]) || null
+// 静态资源范围：项目自身 / 对象的首个关联项目；IR、SR 取下级 AR 的首个关联项目；都没有则不限定
+function scopeProject(s, o) {
+  if (!o) return null
+  if (o.type === 'project') return o
+  const items = s.items || []
+  let ids = o.projectIds || []
+  if (!ids.length && (o.type === 'ir' || o.type === 'sr')) {
+    const under = x => items.filter(y => y.parent === x.code && ['sr','ar'].includes(y.type)).flatMap(y => y.type === 'ar' ? [y] : under(y))
+    ids = under(o).flatMap(a => a.projectIds || [])
+  }
+  return items.find(x => x.type === 'project' && ids.includes(x.code)) || null
+}
+
+// 目录 → .md 路径索引：同一次同步渲染内复用（列表为每个节点取文档清单时不必反复扫描全部文件）
+let mdIndex = {files:null, live:false, map:null}
+function mdByDir(files) {
+  if (mdIndex.files === files && mdIndex.live) return mdIndex.map
+  const map = new Map()
+  for (const p of Object.keys(files)) if (/\.md$/i.test(p)) { const d = dir(p); if (!map.has(d)) map.set(d,[]); map.get(d).push(p) }
+  mdIndex = {files, live:true, map}
+  queueMicrotask(() => { mdIndex.live = false })
+  return map
+}
+// 对象文档清单：先按 docKinds 顺序列核心文档（含未创建），再列目录下一层其他 .md（历史 / 自定义）
+export function docList(s, item) {
   setKinds(s)
-  const {files = {}, items = []} = s
-  const templates = page === 'templates', knowledge = page === 'knowledge', docsPage = page === 'docs'
-  const owners = new Map(items.filter(x => x.path && Object.hasOwn(types,x.type)).map(x => [dir(x.path),x]))
-  const byCode = new Map(items.map(x => [x.code,x]))
-  const ownerOf = p => owners.get(dir(p)) || owners.get(dir(p).replace(/(?:spec|templates)\/$/,''))
-  const projects = items.filter(x => x.type === 'project')
-  const selected = byCode.get(ctx.code)
-  const project = selected?.type === 'project' ? selected : projects.find(x => x.code === selected?.projectIds?.[0]) || projects[0]
-  const prefix = project ? dir(project.path) : ''
+  const d = docDirOf(item)
+  if (!d) return []
+  const files = s.files || {}
+  const out = (kinds[item.type] || []).map(k => {
+    const path = d+k.key+'.md'
+    return {path, key:k.key, title:k.title, desc:k.desc || '', exists:Object.hasOwn(files,path), core:true, legacy:false}
+  })
+  const own = new Set(out.map(x => x.path))
+  for (const p of (mdByDir(files).get(d) || []).filter(p => !own.has(p)).sort()) {
+    const key = base(p).replace(/\.md$/i,'')
+    out.push({path:p, key, title:Object.hasOwn(names,key) ? names[key] : key, desc:'', exists:true, core:false, legacy:Object.hasOwn(legacy,key)})
+  }
+  return out
+}
+
+/* ───────── 新建文档 ───────── */
+async function makeDoc(ctx, item, key, titleText, beforeGo) {
+  const files = ctx.s.files || {}
+  const p = docDirOf(item)+key+'.md'
+  if (!docDirOf(item)) throw Error('该对象没有文档目录')
+  if (!Object.hasOwn(files,p)) {
+    const pr = firstProject(ctx.s,item)
+    const tpl = [pr && dir(pr.path)+'templates/'+key+'.md', globalTemplates+key+'.md'].find(x => x && Object.hasOwn(files,x))
+    await ctx.save({op:'doc',path:p,text:tpl ? body(files[tpl]) : `# ${item.title} · ${titleText || key}\n`},{render:false})
+  }
+  pendingEdit = p
+  beforeGo?.()
+  const ok = ctx.go(pageOf(item),item.code,p)
+  if (ok === false) pendingEdit = null
+  return ok
+}
+// 已存在则打开编辑，否则按模板（项目模板优先于全局 .specflow/templates/）创建后打开编辑
+export async function createDoc(ctx, item, key, title) {
+  return makeDoc(ctx,item,key,title)
+}
+// 新建文档弹框（核心类型 + 自定义名称），创建后跳转并进入编辑
+export function newDocDialog(ctx, item, opener) {
+  const {esc, s} = ctx
+  setKinds(s)
+  const files = s.files || {}
+  const ddir = docDirOf(item), kindList = kinds[item?.type] || []
+  if (!ddir) return ctx.toast('该对象没有文档目录')
+  if (!s.writable) return ctx.toast('当前分支只读，无法新建文档')
+  const d = document.createElement('dialog')
+  d.className = 'sd-n-dialog'
+  d.setAttribute('aria-label',`新建文档 · ${item.code}`)
+  d.innerHTML = `<header><strong>${icon('plus')}新建文档<small>${esc(types[item.type])} · ${esc(item.code)} ${esc(item.title)}</small></strong><button type="button" class="sd-icon" data-close aria-label="关闭">✕</button></header>
+    <div class="sd-n-body"><div class="sd-n-list" role="group" aria-label="文档类型">${kindList.map(k => `<button type="button" class="sd-n-kind" data-key="${esc(k.key)}" data-title="${esc(k.title)}"><span class="sd-n-t">${esc(k.title)}${Object.hasOwn(files,ddir+k.key+'.md') ? '<em>已有</em>' : ''}</span><small>${esc(k.desc || '')}</small><code>${esc(k.key)}.md</code></button>`).join('') || '<div class="sd-empty">该对象暂无预置文档类型</div>'}</div>
+    <form class="sd-n-custom"><label for="sd-n-name"><b>自定义文档</b><small>名称限字母、数字、中文、_ 和 -（不含 / 与点），保存为「名称.md」</small></label>
+    <div class="sd-n-input"><input id="sd-n-name" name="name" maxlength="100" autocomplete="off" spellcheck="false" placeholder="例如 接口约定"><button type="submit" class="sd-main">创建</button></div><div class="sd-n-err" role="alert"></div></form></div>`
+  const err = d.querySelector('.sd-n-err')
+  const run = async (key, titleText) => {
+    d.inert = true
+    try { await makeDoc(ctx,item,key,titleText,() => d.close()) }
+    catch (e) { d.inert = false; err.textContent = e.message; ctx.toast(e.message) }
+  }
+  d.onclick = e => {
+    if (e.target === d || e.target.closest('[data-close]')) return d.close()
+    const kind = e.target.closest('.sd-n-kind')
+    if (kind) run(kind.dataset.key,kind.dataset.title)
+  }
+  d.querySelector('form').onsubmit = e => {
+    e.preventDefault()
+    const name = d.querySelector('input').value.trim()
+    if (!keyOk(name)) { err.textContent = '名称只能包含字母、数字、中文、下划线和短横线，不含 / 与点，最长 100 字'; d.querySelector('input').focus(); return }
+    err.textContent = ''
+    run(name,name)
+  }
+  d.onclose = () => { d.remove(); if (opener?.isConnected) opener.focus({preventScroll:true}) }
+  document.body.append(d)
+  d.showModal()
+  ;(d.querySelector('.sd-n-kind') || d.querySelector('input')).focus()
+}
+
+/* ───────── 对象详情里的「文档」卡片区 ───────── */
+function summary(text) {
+  const out = []
+  let fence = false
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim()
+    if (/^(```|~~~)/.test(line)) { fence = !fence; continue }
+    if (fence || !line || /^\|?[\s:|-]+\|?$/.test(line) || /^<!--/.test(line)) continue
+    out.push(line.replace(/^(#{1,6}\s+|>\s?|[-*+]\s+(\[[ xX]\]\s*)?|\d+\.\s+)/,'').replace(/[`*_]|!?\[([^\]]*)\]\([^)]*\)/g,'$1'))
+    if (out.length >= 4) break
+  }
+  const joined = out.join(' · ')
+  return joined.length > 150 ? joined.slice(0,150)+'…' : joined
+}
+// 在 host 内渲染对象（project / ar / issue）的文档卡片：核心文档逐项（含未创建），再列历史 / 自定义文档
+export function mountDocCards(host, ctx, item) {
+  const {s, esc} = ctx
+  const files = s.files || {}
+  const list = docList(s,item)
+  host.classList.add('sf-docs','sd-cardhost')
+  if (!docDirOf(item)) { host.replaceChildren(); return }
+  const core = list.filter(d => d.core), others = list.filter(d => !d.core)
+  const page = pageOf(item)
+  const card = d => {
+    const t = d.exists ? timeOf(files[d.path],'updatedAt') || timeOf(files[d.path],'createdAt') : 0
+    const sum = d.exists ? summary(body(files[d.path])) : ''
+    const act = d.exists ? '编辑' : '创建'
+    const badge = d.core ? '' : `<em class="sd-badge">${d.legacy ? '历史' : '自定义'}</em>`
+    return `<article class="sd-card" data-card="${esc(d.path)}" data-has="${d.exists}"><button type="button" class="sd-card-main" data-open="${esc(d.path)}" aria-label="打开${esc(d.title)}${d.exists ? '' : '（未创建）'}" title="${esc(d.path)}"><span class="sd-card-t">${icon('file')}<b>${esc(d.title)}</b>${badge}${d.exists ? '' : '<em class="sd-miss">未创建</em>'}</span><span class="sd-card-time">${d.exists ? (t ? '更新于 '+fmtTime(t) : '已创建') : '尚未创建'}</span><span class="sd-card-sum">${esc(d.exists ? sum || '（正文为空）' : d.desc || '')}</span></button><div class="sd-card-act"><button type="button" data-cardedit="${esc(d.path)}" aria-label="${act}${esc(d.title)}" ${s.writable ? '' : 'disabled'}>${act}</button></div></article>`
+  }
+  const made = core.filter(d => d.exists).length
+  host.innerHTML = `<div class="sd-cards-head"><h3>文档<small>${core.length ? `核心 ${made} / ${core.length} 已创建` : ''}${others.length ? ` · 其他 ${others.length} 篇` : ''}</small></h3><button type="button" class="sd-main sd-cards-new" data-new ${s.writable ? '' : 'disabled title="当前分支只读"'}>${icon('plus')}新建文档</button></div>
+    ${core.length ? `<div class="sd-cards">${core.map(card).join('')}</div>` : ''}
+    ${others.length ? `<div class="sd-cards-sub">历史 / 自定义文档</div><div class="sd-cards">${others.map(card).join('')}</div>` : ''}`
+  const open = (p, edit) => { if (edit) pendingEdit = p; if (ctx.go(page,item.code,p) === false) pendingEdit = null }
+  const byPath = p => list.find(d => d.path === p)
+  const editOrCreate = d => d.exists ? open(d.path,true) : makeDoc(ctx,item,d.key,d.title).catch(err => ctx.toast(err.message))
+  host.onclick = e => {
+    const btn = e.target.closest('button')
+    if (!btn || btn.disabled) return
+    if (btn.dataset.new != null) return newDocDialog(ctx,item,btn)
+    const d = byPath(btn.dataset.open || btn.dataset.cardedit)
+    if (!d) return
+    if (btn.dataset.cardedit) return editOrCreate(d)
+    if (e.detail < 2) open(d.path,false)
+  }
+  host.ondblclick = e => {
+    const d = byPath(e.target.closest('.sd-card')?.dataset.card)
+    if (d && s.writable) editOrCreate(d)
+  }
+}
+
+/* ───────── 单篇文档：查看 / 编辑 / 自动保存 ───────── */
+function docPanel(panel, ctx, path, {back = false, onSaved = null} = {}) {
+  const {s, esc} = ctx
+  setKinds(s)
+  const files = s.files || {}
   const exists = p => Object.hasOwn(files,p)
-  // 概览模式：点击目录里的项目 / IR / SR / AR / 问题单节点（path 为空且 code 为对象编号）
-  const overviewObj = docsPage && !ctx.path && selected?.path && Object.hasOwn(types,selected.type) ? selected : null
-  const paths = new Set(Object.keys(files).filter(p => /\.md$/i.test(p) && !/^users\//i.test(p) &&
-    (knowledge ? project && p.startsWith(prefix+'spec/') : isTemplate(p) === templates)))
-  const add = (folder,labels) => Object.keys(labels).forEach(k => paths.add(folder+k+'.md'))
-  if (templates) {
-    add(globalTemplates,allKinds)
-    for (const x of projects) add(dir(x.path)+'templates/',allKinds)
-  } else if (knowledge && project) add(prefix+'spec/',projectSpec)
-  // 带 path 跳转到尚未创建的受管文档（概览页的「未创建」卡片）：临时占位，可预览模板并创建
-  if (docsPage && ctx.path && /\.md$/i.test(ctx.path) && !paths.has(ctx.path) && !isTemplate(ctx.path) && ownerOf(ctx.path)) paths.add(ctx.path)
-
-  const target = templates ? (selected && project ? prefix+'templates/' : globalTemplates) :
-    !knowledge && selected?.path && selected.type !== 'project' ? dir(selected.path) : prefix+'spec/'
-  const list = [...paths].sort()
-  const path = overviewObj ? '' : [ctx.path, target+'index.md', target+'requirement.md', list.find(p => p.startsWith(target)), list[0]].find(p => paths.has(p))
-  // 目录展开/定位用：文档模式取文档路径，概览模式取对象目录
-  const focusPath = path || (overviewObj ? dir(overviewObj.path)+'.' : '')
-  const root = document.createElement('section')
-  root.className = 'sf-docs'
-  if (!templates) root.classList.add('with-side')
-  if (!templates && localStorage.getItem(SIDE_KEY)) root.dataset.side = 'off'
-  el.replaceChildren(root)
-  const title = templates ? '文档模板' : knowledge ? '项目知识' : '文档目录'
-  const picker = knowledge && project ? `<select aria-label="选择项目">${projects.map(x => `<option value="${esc(x.code)}" ${x === project?'selected':''}>${esc(x.title)} · ${esc(x.code)}</option>`).join('')}</select>` : ''
-  const newBtn = docsPage ? `<button type="button" class="sd-new" data-new aria-label="新建文档" title="新建文档">${icon('plus')}新建</button>` : ''
-  root.innerHTML = `<aside class="sd-tree" aria-label="${title}"><div class="sd-tree-head"><strong>${title}</strong>${newBtn}<small>${paths.size} 项</small>${picker}<label class="sd-sort">排序<select aria-label="文档排序"><option value="name">按名称</option><option value="updated" ${treeSort==='updated'?'selected':''}>按更新时间↓</option><option value="created" ${treeSort==='created'?'selected':''}>按创建时间↓</option></select></label></div><div class="sd-search"><input type="search" autocomplete="off" spellcheck="false" placeholder="搜索文档名、路径、需求、正文  (Ctrl+K)" aria-label="搜索文档目录" title="Ctrl+K 或 / 聚焦；↑↓ 选择，回车打开，Esc 清空"></div><div class="sd-entries" aria-label="文档目录"></div></aside><section class="sd-panel"></section>`
-  const tree = root.querySelector('.sd-entries'), panel = root.lastElementChild
-  const treeBox = root.querySelector('.sd-tree')
-  const savedTreeW = +localStorage.getItem(TREE_KEY)
-  if (savedTreeW) treeBox.style.width = Math.min(480, Math.max(180, savedTreeW)) + 'px'
-  ;(() => {
-    const grip = document.createElement('div')
-    grip.className = 'sd-grip'
-    grip.title = '拖动调整文件树宽度，双击恢复默认'
-    grip.setAttribute('role', 'separator')
-    grip.setAttribute('aria-orientation', 'vertical')
-    grip.setAttribute('aria-label', '调整文件树宽度')
-    treeBox.append(grip)
-    const clamp = w => Math.min(480, Math.max(180, w))
-    grip.addEventListener('pointerdown', event => {
-      event.preventDefault()
-      grip.setPointerCapture(event.pointerId)
-      grip.dataset.active = '1'
-      const move = e => {
-        const width = clamp(Math.round(e.clientX - treeBox.getBoundingClientRect().left))
-        treeBox.style.width = width + 'px'
-        localStorage.setItem(TREE_KEY, String(width))
-      }
-      const up = () => {
-        delete grip.dataset.active
-        grip.removeEventListener('pointermove', move)
-        grip.removeEventListener('pointerup', up)
-        grip.removeEventListener('pointercancel', up)
-      }
-      grip.addEventListener('pointermove', move)
-      grip.addEventListener('pointerup', up)
-      grip.addEventListener('pointercancel', up)
-    })
-    grip.addEventListener('dblclick', () => {
-      localStorage.removeItem(TREE_KEY)
-      treeBox.style.width = ''
-    })
-  })()
-  let hits = null, terms = [], assetHits = [], assetsCache = [], afterAssets = () => {}
-  const legacyKey = p => base(p).replace(/\.md$/i,'')
-  // 历史文档：legacyDocs 中的 key、文件存在、且不是当前受管类型 → 归入同目录下的「历史文档」分组
-  const isLegacy = p => docsPage && exists(p) && Object.hasOwn(legacy,legacyKey(p)) && !kindKeys.has(legacyKey(p)) && !!ownerOf(p)
-  function buildTree() {
-    tree.replaceChildren()
-    folders.clear()
-    folders.set('', tree)
-    let ordered = list
-    if (treeSort !== 'name') {
-      const rank = sorts[treeSort]
-      ordered = [...list].sort((a, b) => (rank({text: exists(b) ? files[b] : ''}) - rank({text: exists(a) ? files[a] : ''})) || (a < b ? -1 : a > b ? 1 : 0))
-    }
-    // 没有任何文档的对象（如新建的问题单）也要有目录行，才能点击进入概览
-    const entries = ordered.map(p => ({p}))
-    if (docsPage && !hits) {
-      for (const d of owners.keys()) if (!ordered.some(p => p.startsWith(d))) entries.push({p:d+'\0', only:true})
-      if (treeSort === 'name') entries.sort((a,b) => a.p < b.p ? -1 : a.p > b.p ? 1 : 0)
-    }
-    // 历史文档分组排在同目录其他文档之后
-    for (const {p,only} of [...entries.filter(e => !isLegacy(e.p)),...entries.filter(e => isLegacy(e.p))]) {
-      if (hits && !hits.has(p)) continue
-      let folder = ''
-      for (const key of p.split('/').slice(0,-1)) {
-        if (!folders.has(folder+key+'/')) row(folder+key,true)
-        folder += key+'/'
-      }
-      if (only) continue
-      if (isLegacy(p)) {
-        const vf = dir(p)+'~legacy'
-        if (!folders.has(vf+'/')) row(vf,true)
-        row(p,false,folders.get(vf+'/'))
-      } else row(p,false)
-    }
-    if (hits) {
-      if (assetHits.length) {
-        const box = document.createElement('div')
-        box.className = 'sd-sres'
-        box.innerHTML = `<div class="sd-a-hint">静态资源 · ${assetHits.length} 项</div>` + assetHits.map(a => `<div class="sd-row"><button type="button" class="sd-item" data-sres="${esc(a.path)}" title="${esc(a.path)}">${imgExt.test(a.name) ? icon('image') : icon('file')}<span>${markText(a.name,terms,esc)}<small class="sd-sp">${markText(a.owner.code+' / '+a.rel,terms,esc)}</small></span></button></div>`).join('')
-        tree.append(box)
-      }
-      if (!hits.size && !assetHits.length) tree.insertAdjacentHTML('beforeend','<div class="sd-empty">无匹配文档</div>')
-    }
-  }
-  const sep = s.root?.includes('\\') ? '\\' : '/'
-  const absolute = p => (s.root || '').replace(/[\\/]+$/,'')+sep+p.replaceAll('/',sep)
-  const copy = (p,label) => `<button type="button" data-copy="${esc(p)}" class="sd-icon" title="复制绝对路径：${esc(absolute(p))}" aria-label="复制${esc(label)}的绝对路径" ${s.root?'':'disabled'}>${icon('copy')}</button>`
-  const folders = new Map([['',tree]])
-  const ownerDetail = o => `${types[o.type]} · ${o.code}${o.status && states.has(o.status) ? ' · '+states.get(o.status) : ''}`
-  function row(p,folder,into) {
-    const parent = into || folders.get(dir(p))
-    const owner = owners.get(p+'/')
-    const virtual = folder && base(p) === '~legacy'
-    const label = !folder ? filename(p) : owner ? owner.title : groups.get(base(p)) || base(p)
-    const hl = x => hits ? markText(x,terms,esc) : esc(x)
-    const opened = folder && (hits ? true : folds.has(p) ? folds.get(p) : virtual ? isLegacy(path) && dir(path) === dir(p) : focusPath.startsWith(p+'/') || !dir(p))
-    const current = owner && overviewObj?.code === owner.code
-    const action = folder ? `aria-expanded="${opened}" data-folder="${esc(p)}" ${current ? 'aria-current="page"' : ''}` : `data-file="${esc(p)}" ${path === p?'aria-current="page"':''}`
-    const detail = owner ? ownerDetail(owner) : !folder && !exists(p) ? '未创建' : ''
-    const entry = document.createElement('div')
-    entry.className = 'sd-entry'
-    entry.innerHTML = `<div class="sd-row"><button type="button" class="sd-item" ${action} title="${esc(label)} · ${esc(virtual ? dir(p) : p)}${owner && docsPage ? ' · 点击查看概览' : ''}">${folder ? icon('arrow')+icon('folder') : icon('file')}<span>${hl(label)}${detail ? `<small${owner ? ` data-oc="${esc(owner.code)}"` : ''}>${hl(detail)}</small>` : ''}${hits && !folder ? `<small class="sd-sp">${hl(p)}</small>${hits.get(p)?.snip ? `<small class="sd-snip">${hits.get(p).snip}</small>` : ''}` : ''}</span></button>${virtual ? '' : copy(p,label)}</div>`
-    parent.append(entry)
-    if (folder) {
-      const children = document.createElement('div')
-      children.className = 'sd-children'
-      children.hidden = !opened
-      entry.append(children)
-      folders.set(p+'/',children)
-    }
-  }
-  const searchBox = treeBox.querySelector('.sd-search input'), countEl = treeBox.querySelector('.sd-tree-head small')
-  function lowOf(p) {
-    const src = files[p]
-    let c = lowCache.get(p)
-    if (!c || c.src !== src) lowCache.set(p,c = {src,low:body(src).toLowerCase(),text:body(src)})
-    return c
-  }
-  function snippet(p) {
-    const {low,text} = lowOf(p)
-    const shown = low.length === text.length ? text : low
-    let at = -1, len = 0
-    for (const w of terms) { const i = low.indexOf(w); if (i >= 0 && (at < 0 || i < at)) { at = i; len = w.length } }
-    if (at < 0) return ''
-    const from = Math.max(0,at-18), to = Math.min(shown.length,at+len+44)
-    return (from ? '…' : '') + markText(shown.slice(from,to).replace(/\s+/g,' '),terms,esc) + (to < shown.length ? '…' : '')
-  }
-  function runSearch(q) {
-    terms = q.toLowerCase().split(/\s+/).filter(Boolean)
-    if (!terms.length) { hits = null; assetHits = []; return }
-    hits = new Map()
-    for (const p of list) {
-      const o = ownerOf(p)
-      const head = [filename(p),base(p),p,o?.code,o?.title].filter(Boolean).join('\n').toLowerCase()
-      const low = exists(p) ? lowOf(p).low : ''
-      let ok = true, inBody = false
-      for (const w of terms) {
-        const inLow = low.includes(w)
-        if (inLow) inBody = true
-        else if (!head.includes(w)) { ok = false; break }
-      }
-      if (ok) hits.set(p,{snip:inBody ? snippet(p) : ''})
-    }
-    assetHits = assetsCache.filter(a => terms.every(w => `${a.rel}\n${a.owner?.code || ''}`.toLowerCase().includes(w)))
-  }
-  const hitButtons = () => [...tree.querySelectorAll('.sd-item[data-file],.sd-item[data-sres]')]
-  function setActive(i, scroll = true) {
-    const all = hitButtons()
-    for (const r of tree.querySelectorAll('.sd-row[data-active]')) { r.removeAttribute('data-active'); r.firstElementChild.removeAttribute('aria-selected') }
-    if (!hits || !all.length) { lastActive = ''; return }
-    const b = all[Math.max(0,Math.min(all.length-1,i))]
-    b.parentElement.dataset.active = '1'
-    b.setAttribute('aria-selected','true')
-    lastActive = b.dataset.file || ''
-    if (scroll) b.scrollIntoView({block:'nearest'})
-  }
-  function applySearch(keepActive) {
-    runSearch(searchBox.value)
-    buildTree()
-    countEl.textContent = hits ? `命中 ${hits.size+assetHits.length} / ${paths.size}` : `${paths.size} 项`
-    const all = hitButtons()
-    const keep = keepActive ? all.findIndex(b => b.dataset.file === lastActive) : -1
-    setActive(keep >= 0 ? keep : 0,!!hits)
-    if (!hits) { const current = tree.querySelector('[aria-current]'); if (current) tree.scrollTop = current.getBoundingClientRect().top-tree.getBoundingClientRect().top-tree.clientHeight/2 }
-    else if (keep < 0) tree.scrollTop = 0
-  }
-  afterAssets = found => { assetsCache = found; if (hits) applySearch(true) }
-  let searchTimer
-  const sync = () => { lastQuery = searchBox.value.trim(); applySearch(false) }
-  searchBox.value = lastQuery
-  searchBox.oninput = () => {
-    clearTimeout(searchTimer)
-    searchTimer = setTimeout(sync,80)
-  }
-  const flushSearch = () => { if (searchTimer) { clearTimeout(searchTimer); searchTimer = 0; sync() } }
-  const openActive = () => {
-    const b = hitButtons().find(x => x.parentElement.dataset.active)
-    if (!b) return
-    if (b.dataset.sres) return assetDialog(ctx,b.dataset.sres,b.dataset.sres.slice(b.dataset.sres.lastIndexOf('/')+1))
-    if (b.dataset.file === path) return
-    refocus = true
-    ctx.go(page,ownerOf(b.dataset.file)?.code || ctx.code,b.dataset.file)
-  }
-  searchBox.onkeydown = e => {
-    e.stopPropagation()
-    if (e.isComposing) return
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-      e.preventDefault()
-      flushSearch()
-      const all = hitButtons()
-      const at = all.findIndex(b => b.parentElement.dataset.active)
-      setActive(at < 0 ? 0 : at+(e.key === 'ArrowDown' ? 1 : -1))
-    } else if (e.key === 'Enter') {
-      e.preventDefault()
-      flushSearch()
-      openActive()
-    } else if (e.key === 'Escape') {
-      e.preventDefault()
-      clearTimeout(searchTimer)
-      searchTimer = 0
-      if (searchBox.value) { searchBox.value = ''; sync() } else searchBox.blur()
-    }
-  }
-  tree.addEventListener('mouseover',e => {
-    const b = e.target.closest('.sd-item[data-file],.sd-item[data-sres]')
-    if (hits && b && !b.parentElement.dataset.active) setActive(hitButtons().indexOf(b),false)
-  })
-  if (searchKey) document.removeEventListener('keydown',searchKey)
-  document.addEventListener('keydown',searchKey = e => {
-    if (!root.isConnected) { document.removeEventListener('keydown',searchKey); return }
-    const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable
-    if (((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'k') || (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey && !typing)) {
-      if (document.querySelector('dialog[open]')) return
-      e.preventDefault()
-      searchBox.focus()
-      searchBox.select()
-    }
-  })
-  if (lastQuery) runSearch(lastQuery)
-  buildTree()
-  if (hits) {
-    countEl.textContent = `命中 ${hits.size+assetHits.length} / ${paths.size}`
-    const all = hitButtons()
-    setActive(Math.max(0,all.findIndex(b => b.dataset.file === (lastActive || path))),false)
-    tree.querySelector('.sd-row[data-active]')?.scrollIntoView({block:'nearest'})
-  }
-  if (refocus) { refocus = false; setTimeout(() => searchBox.focus(),0) }
-  treeBox.querySelector('.sd-sort select').onchange = e => {
-    treeSort = e.target.value
-    buildTree()
-    if (hits) setActive(0,false)
-    const current = tree.querySelector('[aria-current]')
-    if (current) tree.scrollTop = current.getBoundingClientRect().top-tree.getBoundingClientRect().top-tree.clientHeight/2
-  }
-
-  // 静态资源已移到右侧栏「静态资源」页签（mountAssets）
-
-  let flushHook = () => Promise.resolve(true)
-  let editHook = null, docClick = null
-  const pOwner = path ? ownerOf(path) : null
-  const ownerFirst = list => list.find(o => OWNER_TYPES.includes(o?.type))
-  // 当前所属对象：概览对象 > 当前文档所属对象 > 选中的对象（项目知识页取当前项目）
-  const curOwner = ownerFirst([overviewObj,pOwner,selected]) || (knowledge ? project : null)
-  const docDirOf = o => o.type === 'project' ? dir(o.path)+'spec/' : dir(o.path)
-  const projectOfOwner = o => o.type === 'project' ? o : projects.find(x => x.code === o.projectIds?.[0])
-  const byParent = new Map()
-  for (const x of items) if (x.parent) byParent.set(x.parent,[...(byParent.get(x.parent) || []),x])
-  const arsUnder = x => x.type === 'ar' ? [x] : (byParent.get(x.code) || []).flatMap(arsUnder)
-  const projectsOf = x => x.type === 'ar' || x.type === 'issue' ? x.projectIds || [] : [...new Set(arsUnder(x).flatMap(a => a.projectIds || []))]
-
-  /* ───── 新建文档 ───── */
-  async function createDoc(o, key, titleText, beforeGo) {
-    const p = docDirOf(o)+key+'.md'
-    if (!exists(p)) {
-      const pr = projectOfOwner(o)
-      const tpl = [pr && dir(pr.path)+'templates/'+key+'.md', globalTemplates+key+'.md'].find(x => x && exists(x))
-      await ctx.save({op:'doc',path:p,text:tpl ? body(files[tpl]) : `# ${o.title} · ${titleText}\n`},{render:false})
-    }
-    pendingEdit = p
-    beforeGo?.()
-    ctx.go('docs',o.code,p)
-  }
-  const keyOk = name => /^[\p{L}\p{N}_-]{1,100}$/u.test(name) && !/^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/i.test(name)
-  function newDocDialog(o, opener) {
-    const ddir = docDirOf(o), kindList = kinds[o.type] || []
-    const d = document.createElement('dialog')
-    d.className = 'sd-n-dialog'
-    d.setAttribute('aria-label',`新建文档 · ${o.code}`)
-    d.innerHTML = `<header><strong>${icon('plus')}新建文档<small>${esc(types[o.type])} · ${esc(o.code)} ${esc(o.title)}</small></strong><button type="button" class="sd-icon" data-close aria-label="关闭">✕</button></header>
-      <div class="sd-n-body"><div class="sd-n-list" role="group" aria-label="文档类型">${kindList.map(k => `<button type="button" class="sd-n-kind" data-key="${esc(k.key)}" data-title="${esc(k.title)}"><span class="sd-n-t">${esc(k.title)}${exists(ddir+k.key+'.md') ? '<em>已有</em>' : ''}</span><small>${esc(k.desc || '')}</small><code>${esc(k.key)}.md</code></button>`).join('') || '<div class="sd-empty">该对象暂无预置文档类型</div>'}</div>
-      <form class="sd-n-custom"><label for="sd-n-name"><b>自定义文档</b><small>名称限字母、数字、中文、_ 和 -（不含 / 与点），保存为「名称.md」</small></label>
-      <div class="sd-n-input"><input id="sd-n-name" name="name" maxlength="100" autocomplete="off" spellcheck="false" placeholder="例如 接口约定"><button type="submit" class="sd-main">创建</button></div><div class="sd-n-err" role="alert"></div></form></div>`
-    const err = d.querySelector('.sd-n-err')
-    const run = async (key, titleText) => {
-      d.inert = true
-      try { await createDoc(o,key,titleText,() => d.close()) }
-      catch (e) { d.inert = false; err.textContent = e.message; ctx.toast(e.message) }
-    }
-    d.onclick = e => {
-      if (e.target === d || e.target.closest('[data-close]')) return d.close()
-      const kind = e.target.closest('.sd-n-kind')
-      if (kind) run(kind.dataset.key,kind.dataset.title)
-    }
-    d.querySelector('form').onsubmit = e => {
-      e.preventDefault()
-      const name = d.querySelector('input').value.trim()
-      if (!keyOk(name)) { err.textContent = '名称只能包含字母、数字、中文、下划线和短横线，不含 / 与点，最长 100 字'; d.querySelector('input').focus(); return }
-      err.textContent = ''
-      run(name,name)
-    }
-    d.onclose = () => { d.remove(); if (opener?.isConnected) opener.focus({preventScroll:true}) }
-    document.body.append(d)
-    d.showModal()
-    ;(d.querySelector('.sd-n-kind') || d.querySelector('input')).focus()
-  }
-  const newButton = treeBox.querySelector('[data-new]')
-  if (newButton) {
-    const o = docsPage ? ownerFirst([overviewObj,pOwner,selected]) : null
-    newButton.disabled = !s.writable || !o
-    newButton.title = !s.writable ? '当前分支只读，无法新建' : o ? `在 ${o.code} 下新建文档` : '请先在目录中选择项目、AR 或问题单'
-    newButton.onclick = () => o && newDocDialog(o,newButton)
-  }
-
-  /* ───── 右侧栏：工作流 / 静态资源 页签 ───── */
-  if (!templates) {
-    const subjectKinds = ['project','ir','sr','ar','issue']
-    let subject = overviewObj || (subjectKinds.includes(pOwner?.type) ? pOwner : subjectKinds.includes(selected?.type) ? selected : project)
-    const code = subject?.code
-    const stateMap = o => o?.type === 'issue' ? new Map([...states].map(([k,v]) => [k === 'paused' ? 'suspended' : k,v])) : states
-    const flowsHtml = () => {
-    const ranked = recommend(s.workflows || [], subject, path ? filename(path) : '', path || '')
-    const topId = ranked[0]?.score ? ranked[0].w.id : ''
-    const flowHtml = ({w,why}) => `<div class="sd-flow${why.length ? ' rec' : ''}${w.id === topId ? ' top' : ''}"><button type="button" class="sd-flow-main" data-wf="${esc(w.id)}" title="复制 /sf ${esc(w.id)} ${esc(code || '')} 指令" ${code ? '' : 'disabled'}><span class="sd-flow-t">${esc(w.title)}${w.id === topId ? '<i>首选</i>' : ''}</span><small>${esc(w.stage)} · ${esc(w.id)}</small>${why.length ? `<span class="sd-why">${why.map(x => `<em>${esc(x)}</em>`).join('')}</span>` : ''}</button><button type="button" class="sd-flow-run" data-wfrun="${esc(w.id)}" title="在 OpenBitFun 执行" aria-label="在 OpenBitFun 执行：${esc(w.title)}" ${code ? '' : 'disabled'}>执行</button></div>`
-    const recs = ranked.filter(r => r.why.length), others = ranked.filter(r => !r.why.length)
-    return `${recs.length ? `<div class="sd-flows-h">推荐</div>${recs.map(flowHtml).join('')}<div class="sd-flows-h">全部工作流</div>` : ''}${others.map(flowHtml).join('') || (ranked.length ? '' : '<div class="sd-empty">暂无可用工作流</div>')}`
-    }
-    const stateTag = st => st && stateMap(subject).has(st) ? `<span class="en-tag" data-status="${esc(st)}">${esc(stateMap(subject).get(st))}</span>` : '<span class="en-tag">未设置</span>'
-    let status = subject?.status
-    const stateOptions = [...stateMap(subject).entries()]
-    if (status && !stateMap(subject).has(status)) stateOptions.push([status,`${status}（历史值）`])
-    // 面包屑：项目 › IR › SR › AR（问题单：项目 › 问题单）
-    const chainOf = o => {
-      const out = []
-      for (let x = o, n = 0; x && n < 4; x = ['ir','sr','ar'].includes(x.type) && x.parent ? byCode.get(x.parent) : null, n++) out.unshift(x)
-      if (o.type === 'ar' || o.type === 'issue') {
-        const pr = (o.projectIds || []).includes(project?.code) ? project : byCode.get(o.projectIds?.[0])
-        if (pr) out.unshift(pr)
-      }
-      return out
-    }
-    const crumbsHtml = o => `<nav class="sd-crumbs" aria-label="所属层级">${chainOf(o).map((x,i,a) => i === a.length-1
-      ? `<b aria-current="location" title="${esc(types[x.type])} ${esc(x.code)} ${esc(x.title)}">${x.type === 'issue' ? '问题单 · ' : ''}${esc(x.code)}</b>`
-      : `<button type="button" class="sd-crumb" data-crumb="${esc(x.code)}" title="${esc(types[x.type])} ${esc(x.code)} ${esc(x.title)}" aria-label="查看${esc(types[x.type])} ${esc(x.code)}">${esc(x.code)}</button>`).join('<i aria-hidden="true">›</i>')}</nav>`
-    const tab = localStorage.getItem(TAB_KEY) === 'assets' ? 'assets' : 'flow'
-    const side = document.createElement('aside')
-    side.className = 'sd-side'
-    side.setAttribute('aria-label','工作流与静态资源')
-    const tabBtn = (id,label) => `<button type="button" role="tab" id="sd-tab-${id}" data-tab="${id}" aria-controls="sd-pane-${id}" aria-selected="${tab === id}" tabindex="${tab === id ? 0 : -1}">${label}</button>`
-    side.innerHTML = `<div class="sd-side-head"><div class="sd-tabs" role="tablist" aria-label="右侧栏">${tabBtn('flow','工作流')}${tabBtn('assets','静态资源')}</div><button type="button" class="sd-icon" data-side="toggle" aria-expanded="${root.dataset.side !== 'off'}" title="折叠或展开右侧栏" aria-label="折叠或展开右侧栏">${icon('arrow')}</button></div>
-      <div class="sd-side-body" id="sd-pane-flow" role="tabpanel" aria-labelledby="sd-tab-flow" data-pane="flow" ${tab === 'flow' ? '' : 'hidden'}><div class="sd-subject">${subject ? `${crumbsHtml(subject)}<small>${types[subject.type]}</small><span><b>${esc(subject.code)}</b> ${esc(subject.title)}</span>` : '<small>暂无当前需求或项目</small>'}</div>
-      ${subject ? `<label class="sd-state"><span>状态<span class="sd-st-tag">${stateTag(status)}</span></span><select data-side="state" aria-label="修改${esc(subject.code)}状态" ${s.writable ? '' : 'disabled'}>${status ? '' : '<option value="" selected disabled>未设置</option>'}${stateOptions.map(([id,text]) => `<option value="${esc(id)}" ${id === status ? 'selected' : ''}>${esc(text)}</option>`).join('')}</select>${s.writable ? '' : '<small>当前分支只读，无法修改状态</small>'}</label>` : ''}
-      <div class="sd-flows">${flowsHtml()}</div>
-      <div class="sd-bridge" role="status"></div></div>
-      <div class="sd-side-body sd-assets-pane" id="sd-pane-assets" role="tabpanel" aria-labelledby="sd-tab-assets" data-pane="assets" ${tab === 'assets' ? '' : 'hidden'}></div>`
-    root.append(side)
-    const assetsApi = mountAssets(ctx,side.querySelector('[data-pane=assets]'),{
-      project, current: curOwner, getDocPath: () => path || '', onData: found => afterAssets(found)
-    })
-    const selectTab = (id, focus) => {
-      localStorage.setItem(TAB_KEY,id)
-      for (const b of side.querySelectorAll('[role=tab]')) {
-        const on = b.dataset.tab === id
-        b.setAttribute('aria-selected',String(on))
-        b.tabIndex = on ? 0 : -1
-        if (on && focus) b.focus()
-      }
-      for (const pane of side.querySelectorAll('[data-pane]')) pane.hidden = pane.dataset.pane !== id
-      if (id === 'assets') assetsApi.reload()
-    }
-    side.querySelector('[role=tablist]').onkeydown = e => {
-      if (!['ArrowLeft','ArrowRight','Home','End'].includes(e.key)) return
-      e.preventDefault()
-      selectTab(e.key === 'ArrowLeft' || e.key === 'Home' ? 'flow' : 'assets',true)
-    }
-    const bridgeBox = side.querySelector('.sd-bridge')
-    const paintBridge = async () => {
-      let on = '0', text = 'OpenBitFun 状态不可用，可点击复制'
-      try {
-        const b = await ctx.api('bridgeStatus')
-        on = b?.connected ? '1' : '0'
-        text = b?.connected ? `OpenBitFun 已连接 · 队列 ${b.pending ?? 0}` : 'OpenBitFun 小应用未连接，可点击复制'
-      } catch {}
-      if (!bridgeBox.isConnected) return
-      bridgeBox.dataset.on = on
-      bridgeBox.textContent = text
-    }
-    paintBridge()
-    const poll = setInterval(() => bridgeBox.isConnected ? paintBridge() : clearInterval(poll),10000)
-    side.onclick = async e => {
-      const btn = e.target.closest('button')
-      if (!btn) return
-      try {
-        if (btn.dataset.tab) return selectTab(btn.dataset.tab)
-        if (btn.dataset.crumb) return ctx.go('docs',btn.dataset.crumb)
-        if (btn.dataset.side === 'toggle') {
-          const off = root.dataset.side !== 'off'
-          if (off) { root.dataset.side = 'off'; localStorage.setItem(SIDE_KEY,'1') } else { delete root.dataset.side; localStorage.removeItem(SIDE_KEY) }
-          btn.setAttribute('aria-expanded',String(!off))
-          return
-        }
-        const w = (s.workflows || []).find(x => x.id === (btn.dataset.wf || btn.dataset.wfrun))
-        if (!w || !code) return
-        if (btn.dataset.wf) return await ctx.copy(buildCommand(w,code,s,null))
-        btn.disabled = true
-        try { await sendBridge(ctx,w,code,subject); paintBridge() } finally { btn.disabled = false }
-      } catch (err) { ctx.toast(err.message) }
-    }
-    const paintSide = () => {
-      const tag = side.querySelector('.sd-st-tag')
-      if (tag) tag.innerHTML = stateTag(status)
-      side.querySelector('.sd-flows').innerHTML = flowsHtml()
-      for (const small of tree.querySelectorAll(`small[data-oc="${CSS.escape(subject.code)}"]`)) small.textContent = ownerDetail(subject)
-    }
-    const stateSelect = side.querySelector('select[data-side=state]')
-    if (stateSelect) stateSelect.onchange = async () => {
-      const value = stateSelect.value
-      if (!s.writable) { stateSelect.value = status || ''; return ctx.toast('当前分支只读，无法修改状态') }
-      const prev = status
-      try {
-        flushHook().catch(() => {})
-        const item = ctx.s.items.find(x => x.code === subject.code) || subject
-        await ctx.save({op:'upsert',item:{...item,status:value}},{render:false})
-        status = value
-        subject = {...item,status:value}
-        paintSide()
-        ctx.toast(`${subject.code} 状态已改为「${stateMap(subject).get(value) || value}」`)
-      } catch (err) {
-        ctx.toast(err.message)
-        status = prev
-        if (stateSelect.isConnected) stateSelect.value = status || ''
-      }
-    }
-  }
-
-  /* ───── 目录交互（文档 / 概览两种模式共用） ───── */
-  tree.onclick = e => {
-    const btn = e.target.closest('button')
-    if (btn?.hasAttribute('aria-expanded')) {
-      const children = btn.parentElement.nextElementSibling
-      const folder = btn.dataset.folder
-      const node = docsPage && folder != null ? owners.get(folder+'/') : null
-      if (node && overviewObj?.code !== node.code) {
-        // 点击对象节点：展开并切换到该对象概览
-        folds.set(folder,true)
-        ctx.go(page,node.code)
-        return
-      }
-      children.hidden = !children.hidden
-      btn.setAttribute('aria-expanded',!children.hidden)
-      if (folder != null && !hits) folds.set(folder,!children.hidden)
-    } else if (btn?.dataset.sres) {
-      assetDialog(ctx,btn.dataset.sres,btn.dataset.sres.slice(btn.dataset.sres.lastIndexOf('/')+1))
-    } else if (btn?.dataset.file && btn.dataset.file !== path) {
-      const file = btn.dataset.file
-      ctx.go(page,ownerOf(file)?.code || ctx.code,file)
-    }
-  }
-  tree.ondblclick = e => {
-    const file = e.target.closest('button')?.dataset.file
-    if (!file) return
-    if (file === path) editHook?.()
-    else { pendingEdit = file; ctx.go(page,ownerOf(file)?.code || ctx.code,file) }
-  }
-  if (picker) root.querySelector('select').onchange = e => {
-    const code = e.target.value
-    if (ctx.go(page,code,`projects/${code}/spec/index.md`) === false) e.target.value = project.code
-  }
-  root.onclick = async e => {
-    const chip = e.target.closest('a.sd-chip')
-    if (chip) {
-      e.preventDefault()
-      if (chip.closest('[contenteditable=true]')) return
-      let href = chip.getAttribute('href') || ''
-      try { href = decodeURIComponent(href) } catch {}
-      const target = ed.resolveAsset(href,path)
-      if (target) assetDialog(ctx,target,target.slice(target.lastIndexOf('/')+1))
-      return
-    }
-    const btn = e.target.closest('button')
-    if (!btn) return
-    try {
-      if (btn.dataset.copy) return await ctx.copy(absolute(btn.dataset.copy))
-      await docClick?.(btn)
-    } catch (err) { ctx.toast(err.message) }
-  }
-
-  /* ───── 对象概览页 ───── */
-  const fmtTime = t => { const d = new Date(t); return `${d.toLocaleDateString('sv')} ${d.toTimeString().slice(0,5)}` }
-  const summary = text => {
-    const out = []
-    let fence = false
-    for (const raw of text.split(/\r?\n/)) {
-      const line = raw.trim()
-      if (/^(```|~~~)/.test(line)) { fence = !fence; continue }
-      if (fence || !line || /^\|?[\s:|-]+\|?$/.test(line) || /^<!--/.test(line)) continue
-      out.push(line.replace(/^(#{1,6}\s+|>\s?|[-*+]\s+(\[[ xX]\]\s*)?|\d+\.\s+)/,'').replace(/[`*_]|!?\[([^\]]*)\]\([^)]*\)/g,'$1'))
-      if (out.length >= 4) break
-    }
-    const joined = out.join(' · ')
-    return joined.length > 150 ? joined.slice(0,150)+'…' : joined
-  }
-  function renderOverview(o) {
-    const map = o.type === 'issue' ? new Map([...states].map(([k,v]) => [k === 'paused' ? 'suspended' : k,v])) : states
-    const tag = st => st && map.has(st) ? `<span class="en-tag" data-status="${esc(st)}">${esc(map.get(st))}</span>` : '<span class="en-tag">未设置</span>'
-    const prj = projectsOf(o)
-    const isDoc = OWNER_TYPES.includes(o.type)
-    const ddir = isDoc ? docDirOf(o) : ''
-    const reqRow = x => {
-      const ps = projectsOf(x), n = x.type === 'ar' || x.type === 'issue' ? 0 : (byParent.get(x.code) || []).length
-      return `<button type="button" class="sd-nr" data-ov="${esc(x.code)}" title="${esc(types[x.type])} ${esc(x.code)} · ${esc(x.title)}"><span class="sd-nr-c">${esc(x.code)}</span><span class="sd-nr-t">${esc(x.title)}</span>${tag(x.status)}${n ? `<small>${n} 个下级</small>` : ''}${ps.length ? `<span class="sd-nr-p" title="关联项目">${ps.map(c => `<i>${esc(c)}</i>`).join('')}</span>` : ''}</button>`
-    }
-    const section = (title, html, extra = '') => `<section class="sd-ov-sec"><h3>${title}${extra}</h3>${html}</section>`
-    const card = (p, title, desc, badge = '') => {
-      const has = exists(p)
-      const t = has ? timeOf(files[p],'updatedAt') || timeOf(files[p],'createdAt') : 0
-      const sum = has ? summary(body(files[p])) : ''
-      const act = has ? '编辑' : '创建'
-      return `<article class="sd-card" data-card="${esc(p)}" data-has="${has}"><button type="button" class="sd-card-main" data-open="${esc(p)}" aria-label="打开${esc(title)}${has ? '' : '（未创建）'}" title="${esc(p)}"><span class="sd-card-t">${icon('file')}<b>${esc(title)}</b>${badge}${has ? '' : '<em class="sd-miss">未创建</em>'}</span><span class="sd-card-time">${has ? (t ? '更新于 '+fmtTime(t) : '已创建') : '尚未创建'}</span><span class="sd-card-sum">${esc(has ? sum || '（正文为空）' : desc || '')}</span></button><div class="sd-card-act"><button type="button" data-cardedit="${esc(p)}" aria-label="${act}${esc(title)}" ${s.writable ? '' : 'disabled'}>${act}</button></div></article>`
-    }
-    let main = ''
-    if (isDoc) {
-      const kindList = kinds[o.type] || []
-      const made = kindList.filter(k => exists(ddir+k.key+'.md')).length
-      main += section('核心文档',`<div class="sd-cards">${kindList.map(k => card(ddir+k.key+'.md',k.title,k.desc)).join('')}</div>`,`<small>${made} / ${kindList.length} 已创建</small>`)
-      const own = new Set(kindList.map(k => k.key+'.md'))
-      const others = Object.keys(files).filter(p => p.startsWith(ddir) && !p.slice(ddir.length).includes('/') && /\.md$/i.test(p) && !own.has(base(p))).sort()
-      if (others.length) main += section('历史 / 自定义文档',`<div class="sd-cards">${others.map(p => {
-        const key = legacyKey(p), old = Object.hasOwn(legacy,key)
-        return card(p,Object.hasOwn(names,key) ? names[key] : key,'',`<em class="sd-badge">${old ? '历史' : '自定义'}</em>`)
-      }).join('')}</div>`,`<small>${others.length} 篇</small>`)
-    } else {
-      const kids = byParent.get(o.code) || []
-      main += section(o.type === 'ir' ? '系统需求（SR）' : '分配需求（AR）',kids.length ? `<div class="sd-nlist">${kids.map(reqRow).join('')}</div>` : '<div class="sd-empty">暂无下级需求</div>',`<small>${kids.length} 项</small>`)
-    }
-    if (o.type === 'project') {
-      const ars = items.filter(x => x.type === 'ar' && x.projectIds?.includes(o.code))
-      const issues = items.filter(x => x.type === 'issue' && x.projectIds?.includes(o.code))
-      main += section('关联 AR',ars.length ? `<div class="sd-nlist">${ars.map(reqRow).join('')}</div>` : '<div class="sd-empty">暂无关联 AR</div>',`<small>${ars.length} 项</small>`)
-      main += section('关联问题单',issues.length ? `<div class="sd-nlist">${issues.map(reqRow).join('')}</div>` : '<div class="sd-empty">暂无关联问题单</div>',`<small>${issues.length} 项</small>`)
-    }
-    panel.innerHTML = `<div class="sd-head"><div class="sd-location"><h2>${esc(o.title)}</h2><div class="sd-meta">${esc(types[o.type])} · <b>${esc(o.code)}</b> ${tag(o.status)}${o.type !== 'project' && prj.length ? `<span class="sd-nr-p" title="关联项目">${prj.map(c => `<i>${esc(c)}</i>`).join('')}</span>` : ''}</div></div><div class="sd-actions">${isDoc ? `<button type="button" class="sd-main" data-new aria-label="新建文档" ${s.writable ? '' : 'disabled'}>${icon('plus')}新建文档</button>` : ''}</div></div><div class="sd-content sd-ov">${main}</div>`
-    const open = (p, edit) => { if (edit) pendingEdit = p; ctx.go('docs',o.code,p) }
-    const fromKind = p => {
-      const key = base(p).replace(/\.md$/i,'')
-      return [key,Object.hasOwn(names,key) ? names[key] : key]
-    }
-    panel.onclick = e => {
-      const btn = e.target.closest('button')
-      if (!btn) return
-      if (btn.dataset.new != null) return newDocDialog(o,btn)
-      if (btn.dataset.ov) return ctx.go('docs',btn.dataset.ov)
-      const p = btn.dataset.open || btn.dataset.cardedit
-      if (!p) return
-      const has = exists(p)
-      if (btn.dataset.cardedit || (e.detail >= 2 && has)) {
-        if (has) return open(p,true)
-        const [key,t] = fromKind(p)
-        return createDoc(o,key,t).catch(err => ctx.toast(err.message))
-      }
-      open(p,false)
-    }
-    panel.ondblclick = e => {
-      const p = e.target.closest('.sd-card')?.dataset.card
-      if (!p || !s.writable) return
-      if (exists(p)) return open(p,true)
-      const [key,t] = fromKind(p)
-      createDoc(o,key,t).catch(err => ctx.toast(err.message))
-    }
-  }
-
-  if (overviewObj) {
-    renderOverview(overviewObj)
-    const current = tree.querySelector('[aria-current]')
-    if (current) tree.scrollTop = current.getBoundingClientRect().top-tree.getBoundingClientRect().top-tree.clientHeight/2
-    return
-  }
-  if (!path) {
-    tree.textContent = '暂无文件'
-    panel.innerHTML = `<div class="sd-empty">${knowledge ? '请先创建项目，再维护项目知识。' : '创建项目或分配需求后，可在这里查看文档。'}</div>`
-    return
-  }
-  const owner = ownerOf(path)
-  const local = owner?.type === 'project' ? owner : projects.find(x => x.code === owner?.projectIds?.[0])
+  const tplDoc = isTemplate(path)
+  const owner = ownerOf(s,path)
+  const local = firstProject(s,owner)
   const tpl = [local && dir(local.path)+'templates/'+base(path), globalTemplates+base(path)].find(p => p && p !== path && exists(p))
   let created = exists(path)
   const initial = body(created ? files[path] : tpl ? files[tpl] : '')
   const managed = !created || files[path].match(front)?.[0].split(/\r?\n/).includes('specflow: 1')
-  const writable = s.writable && managed && path.endsWith('.md') && (templates || ['ar','issue'].includes(owner?.type) || (local && dir(path) === dir(local.path)+'spec/'))
-  const caption = [owner?.title,filename(path)].filter(Boolean).join(' / ')
+  const writable = s.writable && managed && path.endsWith('.md') && (tplDoc || ['ar','issue'].includes(owner?.type) || (local && dir(path) === dir(local.path)+'spec/'))
+  const name = filename(path)
+  const sep = s.root?.includes('\\') ? '\\' : '/'
+  const absolute = p => (s.root || '').replace(/[\\/]+$/,'')+sep+p.replaceAll('/',sep)
   const tool = (id,label,key = '',cls = '') => `<button type="button" data-action="${id}" class="${cls}">${key ? icon(key) : ''}${label}</button>`
-  panel.innerHTML = `<div class="sd-head"><div class="sd-location"><h2>${esc(caption)}</h2><div class="sd-path">${esc(path)}</div></div>${copy(path,filename(path))}<div class="sd-actions"></div></div><div class="sd-content"></div>`
+  const backBtn = back && owner ? `<button type="button" class="sd-back" data-action="back" title="返回 ${esc(types[owner.type] || '')} ${esc(owner.code)} 详情">${BACK}返回 ${esc(owner.code)} 详情</button>` : ''
+  panel.innerHTML = `<div class="sd-head">${backBtn}<div class="sd-location">${owner ? `<div class="sd-own" title="${esc(types[owner.type] || '')} ${esc(owner.code)} · ${esc(owner.title)}">${esc(types[owner.type] || '')} ${esc(owner.code)} · ${esc(owner.title)}</div>` : ''}<h2>${esc(name)}</h2><div class="sd-path">${esc(path)}${created ? '' : ' · 未创建'}</div></div><button type="button" data-copy="${esc(path)}" class="sd-icon" title="复制绝对路径：${esc(absolute(path))}" aria-label="复制${esc(name)}的绝对路径" ${s.root ? '' : 'disabled'}>${icon('copy')}</button><div class="sd-actions"></div></div><div class="sd-content"></div>`
   const actions = panel.querySelector('.sd-actions'), content = panel.lastElementChild
   let draft, saving = null, dirty = false, discard = false, timer, shown = initial, lastText = initial
   function view() {
     draft = null
     dirty = false
-    actions.innerHTML = (['ar','project'].includes(owner?.type) ? tool('skills','技能') : '') +
+    actions.innerHTML = (['ar','project','issue'].includes(owner?.type) && !tplDoc ? tool('skills','技能') : '') +
       ((s.workflows || []).length ? `<span style="position:relative;display:inline-flex"><button type="button" data-action="cmd">复制指令</button></span>` : '') +
-      (writable ? tool('edit',created?'编辑':'创建','edit','sd-main') : `<small>${managed ? '只读' : '非受管文档 · 只读'}</small>`)
-    const hint = !created && tpl ? `模板预览 · ${tpl}` : templates ? '项目模板优先于全局同名模板' : ''
+      (writable ? tool('edit',created ? '编辑' : '创建','edit','sd-main') : `<small>${managed ? '只读' : '非受管文档 · 只读'}</small>`)
+    const hint = !created && tpl ? `模板预览 · ${tpl}` : tplDoc ? '项目模板优先于全局同名模板' : ''
     content.innerHTML = `${hint ? `<div class="sd-hint">${esc(hint)}</div>` : ''}<article class="sd-md"></article>`
     if (shown) markdown(content.lastElementChild,shown,esc,false,{docPath:path,api:ctx.api})
     else content.lastElementChild.innerHTML = `<div class="sd-empty">${created ? '正文为空' : writable ? '尚未创建，点击「创建」开始编写。' : '尚未创建'}</div>`
@@ -1054,7 +700,8 @@ export function render(el, ctx) {
         await ctx.save({op:'doc',path,text},{render:false})
         lastText = shown = text
         created = true
-        if (draft && root.isConnected) {
+        try { onSaved?.(path) } catch {}
+        if (draft && panel.isConnected) {
           try { dirty = draft.read() !== text } catch { dirty = true }
           setStatus(dirty ? 'dirty' : 'saved')
           if (dirty) schedule()
@@ -1062,25 +709,25 @@ export function render(el, ctx) {
         return true
       } catch (err) {
         dirty = true
-        if (root.isConnected) { setStatus('error',err.message); ctx.toast(`保存失败：${err.message}`) }
+        if (panel.isConnected) { setStatus('error',err.message); ctx.toast(`保存失败：${err.message}`) }
         return false
       } finally { saving = null }
     })()
   }
-  flushHook = flush
   function leave() {
     if (!draft || discard || (!saving && !dirty)) return true
     return flush().then(ok => ok || (discard = confirm('自动保存失败，当前修改尚未保存，确定放弃并离开？')))
   }
+  const focusEditor = () => content.querySelector('[contenteditable=true],textarea:not([hidden])')?.focus({preventScroll:true})
   function edit() {
-    if (draft) return
+    if (draft || !writable) return
     actions.innerHTML = `<span class="sd-st" role="status"></span>` +
       (tpl ? tool('apply','套用模板','template') : '') + tool('done','完成') + tool('save','保存','save','sd-main')
     if (tpl) actions.querySelector('[data-action=apply]').title = tpl
     actions.lastElementChild.title = '立即保存 (Ctrl+S)'
     lastText = shown
     dirty = false
-    const scope = (local || project)?.code
+    const scope = local?.code
     draft = editor(content,shown,ctx,() => { dirty = true; setStatus('dirty'); schedule() },
       {assets: async () => {
         try { return flatAssets(await fetchGroups(ctx,scope)) }
@@ -1090,7 +737,6 @@ export function render(el, ctx) {
     ctx.setGuard(leave)
     focusEditor()
   }
-  const focusEditor = () => content.querySelector('[contenteditable=true],textarea:not([hidden])')?.focus({preventScroll:true})
   content.addEventListener('focusout',e => {
     if (draft && !content.contains(e.relatedTarget) && actions.querySelector('.sd-st')?.dataset.state !== 'error') flush().catch(() => {})
   })
@@ -1102,45 +748,58 @@ export function render(el, ctx) {
     clearTimeout(timer)
     ctx.setGuard(null)
     view()
-    actions.lastElementChild.focus()
+    actions.lastElementChild?.focus()
   }
   document.addEventListener('visibilitychange',function hide() {
-    if (!root.isConnected) return document.removeEventListener('visibilitychange',hide)
+    if (!panel.isConnected) return document.removeEventListener('visibilitychange',hide)
     if (document.hidden && draft && dirty) flush().catch(() => {})
   })
-  editHook = () => { if (writable && !draft) edit() }
-  docClick = async btn => {
-    {
+  function cmdMenu(btn) {
+    const host = btn.parentElement
+    if (host.querySelector('.sd-cmdmenu')) { host.querySelector('.sd-cmdmenu').remove(); return }
+    const menu = document.createElement('div')
+    menu.className = 'sd-cmdmenu'
+    menu.setAttribute('role','menu')
+    menu.style.cssText = 'position:absolute;top:calc(100% + 4px);right:0;z-index:30;min-width:220px;max-height:60dvh;overflow:auto;padding:4px;display:flex;flex-direction:column;gap:2px;background:var(--surface,#fff);border:1px solid var(--line,#e3e8f4);border-radius:8px;box-shadow:var(--shadow,0 5px 16px #20376220)'
+    for (const w of s.workflows || []) {
+      const item = document.createElement('button')
+      item.type = 'button'
+      item.setAttribute('role','menuitem')
+      item.style.cssText = 'text-align:left;white-space:nowrap;justify-content:flex-start'
+      item.innerHTML = `<small>${esc(w.stage)} · ${esc(w.id)}</small>${esc(w.title)}`
+      item.onclick = async ev => {
+        ev.stopPropagation()
+        menu.remove()
+        try {
+          await ctx.copy(buildCommand(w, owner?.code || '<编号>', s, null))
+          ctx.toast(`已复制 /sf ${w.id} ${owner?.code || '<编号>'} 指令`)
+        } catch (err) { ctx.toast(err.message) }
+      }
+      menu.append(item)
+    }
+    host.append(menu)
+    const closer = ev => { if (!menu.contains(ev.target)) { menu.remove(); document.removeEventListener('click',closer) } }
+    setTimeout(() => document.addEventListener('click',closer))
+  }
+  panel.onclick = async e => {
+    const chip = e.target.closest('a.sd-chip')
+    if (chip) {
+      e.preventDefault()
+      if (chip.closest('[contenteditable=true]')) return
+      let href = chip.getAttribute('href') || ''
+      try { href = decodeURIComponent(href) } catch {}
+      const target = ed.resolveAsset(href,path)
+      if (target) assetDialog(ctx,target,target.slice(target.lastIndexOf('/')+1))
+      return
+    }
+    const btn = e.target.closest('button')
+    if (!btn || !panel.contains(btn)) return
+    try {
+      if (btn.dataset.copy) return await ctx.copy(absolute(btn.dataset.copy))
       switch (btn.dataset.action) {
+        case 'back': return ctx.go(ctx.page,owner.code)
         case 'skills': return ctx.go('skills',owner.code)
-        case 'cmd': {
-          const host = btn.parentElement
-          if (host.querySelector('.sd-cmdmenu')) { host.querySelector('.sd-cmdmenu').remove(); return }
-          const menu = document.createElement('div')
-          menu.className = 'sd-cmdmenu'
-          menu.setAttribute('role','menu')
-          menu.style.cssText = 'position:absolute;top:calc(100% + 4px);right:0;z-index:30;min-width:220px;padding:4px;display:flex;flex-direction:column;gap:2px;background:var(--surface,#fff);border:1px solid var(--line,#e3e8f4);border-radius:8px;box-shadow:var(--shadow,0 5px 16px #20376220)'
-          for (const w of s.workflows || []) {
-            const item = document.createElement('button')
-            item.type = 'button'
-            item.setAttribute('role','menuitem')
-            item.style.cssText = 'text-align:left;white-space:nowrap'
-            item.innerHTML = `<small>${esc(w.stage)} · ${esc(w.id)}</small>${esc(w.title)}`
-            item.onclick = async ev => {
-              ev.stopPropagation()
-              menu.remove()
-              try {
-                await ctx.copy(buildCommand(w, owner?.code || '<编号>', s, null))
-                ctx.toast(`已复制 /sf ${w.id} ${owner?.code || '<编号>'} 指令`)
-              } catch (err) { ctx.toast(err.message) }
-            }
-            menu.append(item)
-          }
-          host.append(menu)
-          const closer = ev => { if (!menu.contains(ev.target)) { menu.remove(); document.removeEventListener('click',closer) } }
-          setTimeout(()=>document.addEventListener('click',closer))
-          return
-        }
+        case 'cmd': return cmdMenu(btn)
         case 'edit': return edit()
         case 'done': return await done()
         case 'retry': case 'save': {
@@ -1151,7 +810,7 @@ export function render(el, ctx) {
         case 'apply':
           if (confirm(`用 ${tpl} 替换当前正文？保存后生效。`)) draft.replace(body(files[tpl]))
       }
-    }
+    } catch (err) { ctx.toast(err.message) }
   }
   // 正文任意处双击进入编辑（链接与资源芯片除外）
   content.addEventListener('dblclick',e => {
@@ -1161,17 +820,310 @@ export function render(el, ctx) {
     window.getSelection()?.removeAllRanges()
     edit()
   })
-  root.onkeydown = e => {
+  panel.onkeydown = e => {
     if (!draft || e.isComposing) return
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
       e.preventDefault()
       flush(!created).then(ok => ok && ctx.toast('已保存')).catch(err => ctx.toast(err.message))
-    } else if (e.key === 'Escape') done()
+    } else if (e.key === 'Escape' && !e.defaultPrevented) done()
   }
   view()
+  activeDoc = {panel, flush, editing: () => !!draft}
   // 导航后 main.mjs 的 go() 会把焦点移到视图容器，所以进入编辑后延后再聚焦一次
-  if (pendingEdit === path) { pendingEdit = null; if (writable) { edit(); setTimeout(() => draft && root.isConnected && !root.contains(document.activeElement) && focusEditor(),0) } }
+  if (pendingEdit === path && writable) { edit(); setTimeout(() => draft && panel.isConnected && !panel.contains(document.activeElement) && focusEditor(),0) }
   pendingEdit = null
+  return {edit, flush, owner}
+}
+const liveDoc = () => activeDoc?.panel.isConnected ? activeDoc : null
+
+// 在 host 内渲染单篇文档（头部含「返回 <编号> 详情」），行为与原文档中心一致
+// opts.onSaved(path)：文档保存成功（自动保存 / Ctrl+S / 保存 / 完成）后回调，供宿主页局部刷新列表状态
+export function mountDoc(host, ctx, path, opts = {}) {
+  host.classList.add('sf-docs','sd-dochost')
+  const panel = document.createElement('section')
+  panel.className = 'sd-panel'
+  host.replaceChildren(panel)
+  return docPanel(panel,ctx,path,{back:true, onSaved:opts.onSaved})
+}
+
+/* ───────── 右侧栏：工作流 / 静态资源 ───────── */
+// subject 为当前对象（project / ir / sr / ar / issue，可空 → 取第一个项目），path 为当前文档（可空，用于按文档推荐工作流）
+export function mountSide(host, ctx, subject, path) {
+  const {s, esc} = ctx
+  setKinds(s)
+  const items = s.items || []
+  const byCode = new Map(items.map(x => [x.code,x]))
+  const subjectKinds = ['project','ir','sr','ar','issue']
+  if (!subjectKinds.includes(subject?.type)) subject = items.find(x => x.type === 'project') || null
+  const code = subject?.code
+  const project = scopeProject(s,subject)
+  host.classList.add('sf-docs','sd-sidehost')
+  const off = () => host.dataset.side === 'off'
+  if (localStorage.getItem(SIDE_KEY)) host.dataset.side = 'off'
+  else delete host.dataset.side
+  const stateMap = o => o?.type === 'issue' ? new Map([...states].map(([k,v]) => [k === 'paused' ? 'suspended' : k,v])) : states
+  const flowsHtml = () => {
+    const ranked = recommend(s.workflows || [], subject, path ? filename(path) : '', path || '', s.files)
+    const topId = ranked[0]?.score ? ranked[0].w.id : ''
+    const flowHtml = ({w,why}) => `<div class="sd-flow${why.length ? ' rec' : ''}${w.id === topId ? ' top' : ''}"><button type="button" class="sd-flow-main" data-wf="${esc(w.id)}" title="复制 /sf ${esc(w.id)} ${esc(code || '')} 指令" ${code ? '' : 'disabled'}><span class="sd-flow-t">${esc(w.title)}${w.id === topId ? '<i>首选</i>' : ''}</span><small>${esc(w.stage)} · ${esc(w.id)}</small>${why.length ? `<span class="sd-why">${why.map(x => `<em>${esc(x)}</em>`).join('')}</span>` : ''}</button><button type="button" class="sd-flow-run" data-wfrun="${esc(w.id)}" title="在 OpenBitFun 执行" aria-label="在 OpenBitFun 执行：${esc(w.title)}" ${code ? '' : 'disabled'}>执行</button></div>`
+    const recs = ranked.filter(r => r.why.length), others = ranked.filter(r => !r.why.length)
+    return `${recs.length ? `<div class="sd-flows-h">推荐</div>${recs.map(flowHtml).join('')}<div class="sd-flows-h">全部工作流</div>` : ''}${others.map(flowHtml).join('') || (ranked.length ? '' : '<div class="sd-empty">暂无可用工作流</div>')}`
+  }
+  const stateTag = st => st && stateMap(subject).has(st) ? `<span class="en-tag" data-status="${esc(st === 'suspended' ? 'paused' : st)}">${esc(stateMap(subject).get(st))}</span>` : '<span class="en-tag">未设置</span>'
+  let status = subject?.status
+  const stateOptions = [...stateMap(subject).entries()]
+  if (status && !stateMap(subject).has(status)) stateOptions.push([status,`${status}（历史值）`])
+  // 面包屑：项目 › IR › SR › AR（问题单：项目 › 问题单）
+  const chainOf = o => {
+    const out = []
+    for (let x = o, n = 0; x && n < 4; x = ['ir','sr','ar'].includes(x.type) && x.parent ? byCode.get(x.parent) : null, n++) out.unshift(x)
+    if (o.type === 'ar' || o.type === 'issue') {
+      const pr = byCode.get(o.projectIds?.[0])
+      if (pr) out.unshift(pr)
+    }
+    return out
+  }
+  const crumbsHtml = o => `<nav class="sd-crumbs" aria-label="所属层级">${chainOf(o).map((x,i,a) => i === a.length-1
+    ? `<b aria-current="location" title="${esc(types[x.type])} ${esc(x.code)} ${esc(x.title)}">${x.type === 'issue' ? '问题单 · ' : ''}${esc(x.code)}</b>`
+    : `<button type="button" class="sd-crumb" data-crumb="${esc(x.code)}" title="${esc(types[x.type])} ${esc(x.code)} ${esc(x.title)}" aria-label="查看${esc(types[x.type])} ${esc(x.code)}">${esc(x.code)}</button>`).join('<i aria-hidden="true">›</i>')}</nav>`
+  const tab = localStorage.getItem(TAB_KEY) === 'assets' ? 'assets' : 'flow'
+  const tabBtn = (id,label) => `<button type="button" role="tab" id="sd-tab-${id}" data-tab="${id}" aria-controls="sd-pane-${id}" aria-selected="${tab === id}" tabindex="${tab === id ? 0 : -1}">${label}</button>`
+  const toggleLabel = () => off() ? '展开右侧栏（工作流与静态资源）' : '收起右侧栏'
+  host.innerHTML = `<aside class="sd-side" aria-label="工作流与静态资源"><div class="sd-side-head"><div class="sd-tabs" role="tablist" aria-label="右侧栏">${tabBtn('flow','工作流')}${tabBtn('assets','静态资源')}</div><button type="button" class="sd-icon sd-side-toggle" data-side="toggle" aria-expanded="${!off()}" title="${toggleLabel()}" aria-label="${toggleLabel()}">${icon('arrow')}</button><span class="sd-side-vlabel" aria-hidden="true">工作流 · 静态资源</span></div>
+    <div class="sd-side-body" id="sd-pane-flow" role="tabpanel" aria-labelledby="sd-tab-flow" data-pane="flow" ${tab === 'flow' ? '' : 'hidden'}><div class="sd-subject">${subject ? `${crumbsHtml(subject)}<small>${types[subject.type]}</small><span><b>${esc(subject.code)}</b> ${esc(subject.title)}</span>` : '<small>暂无当前需求或项目</small>'}</div>
+    ${subject ? `<label class="sd-state"><span>状态<span class="sd-st-tag">${stateTag(status)}</span></span><select data-side="state" aria-label="修改${esc(subject.code)}状态" ${s.writable ? '' : 'disabled'}>${status ? '' : '<option value="" selected disabled>未设置</option>'}${stateOptions.map(([id,text]) => `<option value="${esc(id)}" ${id === status ? 'selected' : ''}>${esc(text)}</option>`).join('')}</select>${s.writable ? '' : '<small>当前分支只读，无法修改状态</small>'}</label>` : ''}
+    <div class="sd-flows">${flowsHtml()}</div>
+    <div class="sd-bridge" role="status"></div></div>
+    <div class="sd-side-body sd-assets-pane" id="sd-pane-assets" role="tabpanel" aria-labelledby="sd-tab-assets" data-pane="assets" ${tab === 'assets' ? '' : 'hidden'}></div></aside>`
+  const side = host.firstElementChild
+  const assetsApi = mountAssets(ctx,side.querySelector('[data-pane=assets]'),{
+    project, current: OWNER_TYPES.includes(subject?.type) ? subject : null, getDocPath: () => path || '', lazy: tab !== 'assets' || off()
+  })
+  const selectTab = (id, focus) => {
+    localStorage.setItem(TAB_KEY,id)
+    for (const b of side.querySelectorAll('[role=tab]')) {
+      const on = b.dataset.tab === id
+      b.setAttribute('aria-selected',String(on))
+      b.tabIndex = on ? 0 : -1
+      if (on && focus) b.focus()
+    }
+    for (const pane of side.querySelectorAll('[data-pane]')) pane.hidden = pane.dataset.pane !== id
+    if (id === 'assets') assetsApi.reload()
+  }
+  side.querySelector('[role=tablist]').onkeydown = e => {
+    if (!['ArrowLeft','ArrowRight','Home','End'].includes(e.key)) return
+    e.preventDefault()
+    selectTab(e.key === 'ArrowLeft' || e.key === 'Home' ? 'flow' : 'assets',true)
+  }
+  const bridgeBox = side.querySelector('.sd-bridge')
+  const paintBridge = async () => {
+    if (off()) return
+    let on = '0', text = 'OpenBitFun 状态不可用'
+    try {
+      const b = await ctx.api('bridgeStatus')
+      const wait = b?.pendingSession ?? 0
+      on = b?.connected || wait ? '1' : '0'
+      text = `待领取 ${wait}${b?.connected ? ` · 小应用已连接，队列 ${b.pendingMiniapp ?? 0}` : ' · 在 OpenBitFun 会话发送“领取 SpecFlow 任务”'}`
+    } catch {}
+    if (!bridgeBox.isConnected) return
+    bridgeBox.dataset.on = on
+    bridgeBox.textContent = text
+  }
+  paintBridge()
+  const poll = setInterval(() => bridgeBox.isConnected ? paintBridge() : clearInterval(poll),10000)
+  side.onclick = async e => {
+    const btn = e.target.closest('button')
+    if (!btn) return
+    try {
+      if (btn.dataset.tab) return selectTab(btn.dataset.tab)
+      if (btn.dataset.crumb) { const x = byCode.get(btn.dataset.crumb); return x && ctx.go(pageOf(x),x.code) }
+      if (btn.dataset.side === 'toggle') {
+        if (off()) { delete host.dataset.side; localStorage.removeItem(SIDE_KEY) } else { host.dataset.side = 'off'; localStorage.setItem(SIDE_KEY,'1') }
+        btn.setAttribute('aria-expanded',String(!off()))
+        btn.title = toggleLabel()
+        btn.setAttribute('aria-label',toggleLabel())
+        if (!off()) { paintBridge(); if (localStorage.getItem(TAB_KEY) === 'assets') assetsApi.reload() }
+        return
+      }
+      const w = (s.workflows || []).find(x => x.id === (btn.dataset.wf || btn.dataset.wfrun))
+      if (!w || !code) return
+      if (btn.dataset.wf) return await ctx.copy(buildCommand(w,code,s,null))
+      btn.disabled = true
+      try { await sendBridge(ctx,w,code,subject); paintBridge() } finally { btn.disabled = false }
+    } catch (err) { ctx.toast(err.message) }
+  }
+  const stateSelect = side.querySelector('select[data-side=state]')
+  if (stateSelect) stateSelect.onchange = async () => {
+    const value = stateSelect.value
+    if (!s.writable) { stateSelect.value = status || ''; return ctx.toast('当前分支只读，无法修改状态') }
+    const prev = status
+    try {
+      const doc = liveDoc()
+      doc?.flush().catch(() => {})
+      const item = ctx.s.items.find(x => x.code === subject.code) || subject
+      // 正在编辑文档时不重绘页面，只更新侧栏；否则重绘以同步列表与详情中的状态
+      await ctx.save({op:'upsert',item:{...item,status:value}},{render:!doc?.editing()})
+      status = value
+      subject = {...item,status:value}
+      if (side.isConnected) {
+        side.querySelector('.sd-st-tag').innerHTML = stateTag(status)
+        side.querySelector('.sd-flows').innerHTML = flowsHtml()
+      }
+      ctx.toast(`${subject.code} 状态已改为「${stateMap(subject).get(value) || value}」`)
+    } catch (err) {
+      ctx.toast(err.message)
+      status = prev
+      if (stateSelect.isConnected) stateSelect.value = status || ''
+    }
+  }
+  return {reloadAssets: () => assetsApi.reload(), refreshFlows: () => { if (side.isConnected) side.querySelector('.sd-flows').innerHTML = flowsHtml() }}
+}
+
+/* ───────── 模板管理页 ───────── */
+export function render(el, ctx) {
+  const {s, esc} = ctx
+  setKinds(s)
+  const {files = {}, items = []} = s
+  const projects = items.filter(x => x.type === 'project')
+  const owners = new Map(projects.filter(x => x.path).map(x => [dir(x.path),x]))
+  const selected = items.find(x => x.code === ctx.code)
+  const project = selected?.type === 'project' ? selected : projects.find(x => x.code === selected?.projectIds?.[0])
+  const exists = p => Object.hasOwn(files,p)
+  const paths = new Set(Object.keys(files).filter(p => /\.md$/i.test(p) && isTemplate(p)))
+  const add = folder => Object.keys(allKinds).forEach(k => paths.add(folder+k+'.md'))
+  add(globalTemplates)
+  for (const x of projects) add(dir(x.path)+'templates/')
+  const target = project ? dir(project.path)+'templates/' : globalTemplates
+  const list = [...paths].sort()
+  const path = [ctx.path, target+'index.md', target+'requirement.md', list.find(p => p.startsWith(target)), list[0]].find(p => p && paths.has(p))
+  const root = document.createElement('section')
+  root.className = 'sf-docs sd-tpl'
+  el.replaceChildren(root)
+  root.innerHTML = `<aside class="sd-tree" aria-label="文档模板"><div class="sd-tree-head"><strong>文档模板</strong><small>${paths.size} 项</small><label class="sd-sort">排序<select aria-label="模板排序"><option value="name">按名称</option><option value="updated" ${treeSort === 'updated' ? 'selected' : ''}>按更新时间↓</option><option value="created" ${treeSort === 'created' ? 'selected' : ''}>按创建时间↓</option></select></label></div><div class="sd-search"><input type="search" autocomplete="off" spellcheck="false" placeholder="搜索模板名、路径、正文" aria-label="搜索文档模板"></div><div class="sd-entries" aria-label="模板目录"></div></aside><section class="sd-panel"></section>`
+  const treeBox = root.querySelector('.sd-tree'), tree = root.querySelector('.sd-entries'), panel = root.lastElementChild
+  const searchBox = treeBox.querySelector('.sd-search input'), countEl = treeBox.querySelector('.sd-tree-head small')
+  const savedTreeW = +localStorage.getItem(TREE_KEY)
+  if (savedTreeW) treeBox.style.width = Math.min(480, Math.max(180, savedTreeW)) + 'px'
+  ;(() => {
+    const grip = document.createElement('div')
+    grip.className = 'sd-grip'
+    grip.title = '拖动调整目录宽度，双击恢复默认'
+    grip.setAttribute('role','separator')
+    grip.setAttribute('aria-orientation','vertical')
+    grip.setAttribute('aria-label','调整目录宽度')
+    treeBox.append(grip)
+    const clamp = w => Math.min(480, Math.max(180, w))
+    grip.addEventListener('pointerdown', event => {
+      event.preventDefault()
+      grip.setPointerCapture(event.pointerId)
+      grip.dataset.active = '1'
+      const move = e => {
+        const width = clamp(Math.round(e.clientX - treeBox.getBoundingClientRect().left))
+        treeBox.style.width = width + 'px'
+        localStorage.setItem(TREE_KEY, String(width))
+      }
+      const up = () => {
+        delete grip.dataset.active
+        grip.removeEventListener('pointermove', move)
+        grip.removeEventListener('pointerup', up)
+        grip.removeEventListener('pointercancel', up)
+      }
+      grip.addEventListener('pointermove', move)
+      grip.addEventListener('pointerup', up)
+      grip.addEventListener('pointercancel', up)
+    })
+    grip.addEventListener('dblclick', () => { localStorage.removeItem(TREE_KEY); treeBox.style.width = '' })
+  })()
+  const sep = s.root?.includes('\\') ? '\\' : '/'
+  const absolute = p => (s.root || '').replace(/[\\/]+$/,'')+sep+p.replaceAll('/',sep)
+  const lowOf = p => {
+    const src = files[p]
+    let c = lowCache.get(p)
+    if (!c || c.src !== src) lowCache.set(p,c = {src,low:body(src).toLowerCase()})
+    return c.low
+  }
+  let terms = [], hits = null
+  const folders = new Map()
+  function row(p, folder) {
+    const parent = folders.get(dir(p))
+    const owner = owners.get(p+'/')
+    const label = !folder ? filename(p) : owner ? owner.title : groups.get(base(p)) || base(p)
+    const hl = x => hits ? markText(x,terms,esc) : esc(x)
+    const opened = folder && (hits ? true : folds.has('tpl:'+p) ? folds.get('tpl:'+p) : (path || '').startsWith(p+'/') || !dir(p))
+    const act = folder ? `aria-expanded="${opened}" data-folder="${esc(p)}"` : `data-file="${esc(p)}" ${path === p ? 'aria-current="page"' : ''}`
+    const detail = owner ? `项目 · ${owner.code}` : !folder && !exists(p) ? '未创建' : ''
+    const entry = document.createElement('div')
+    entry.className = 'sd-entry'
+    entry.innerHTML = `<div class="sd-row"><button type="button" class="sd-item" ${act} title="${esc(label)} · ${esc(p)}">${folder ? icon('arrow')+icon('folder') : icon('file')}<span>${hl(label)}${detail ? `<small>${hl(detail)}</small>` : ''}${hits && !folder ? `<small class="sd-sp">${hl(p)}</small>` : ''}</span></button><button type="button" data-copy="${esc(p)}" class="sd-icon" title="复制绝对路径：${esc(absolute(p))}" aria-label="复制${esc(label)}的绝对路径" ${s.root ? '' : 'disabled'}>${icon('copy')}</button></div>`
+    parent.append(entry)
+    if (folder) {
+      const children = document.createElement('div')
+      children.className = 'sd-children'
+      children.hidden = !opened
+      entry.append(children)
+      folders.set(p+'/',children)
+    }
+  }
+  function buildTree() {
+    tree.replaceChildren()
+    folders.clear()
+    folders.set('',tree)
+    let ordered = list
+    if (treeSort !== 'name') {
+      const rank = sorts[treeSort]
+      ordered = [...list].sort((a,b) => (rank({text:exists(b) ? files[b] : ''})-rank({text:exists(a) ? files[a] : ''})) || (a < b ? -1 : a > b ? 1 : 0))
+    }
+    for (const p of ordered) {
+      if (hits && !hits.has(p)) continue
+      let folder = ''
+      for (const key of p.split('/').slice(0,-1)) {
+        if (!folders.has(folder+key+'/')) row(folder+key,true)
+        folder += key+'/'
+      }
+      row(p,false)
+    }
+    if (hits && !hits.size) tree.insertAdjacentHTML('beforeend','<div class="sd-empty">无匹配模板</div>')
+    countEl.textContent = hits ? `命中 ${hits.size} / ${paths.size}` : `${paths.size} 项`
+  }
+  function runSearch() {
+    tplQuery = searchBox.value.trim()
+    terms = tplQuery.toLowerCase().split(/\s+/).filter(Boolean)
+    hits = terms.length ? new Set(list.filter(p => {
+      const head = [filename(p),p].join('\n').toLowerCase(), low = exists(p) ? lowOf(p) : ''
+      return terms.every(w => head.includes(w) || low.includes(w))
+    })) : null
+    buildTree()
+  }
+  let searchTimer
+  searchBox.value = tplQuery
+  searchBox.oninput = () => { clearTimeout(searchTimer); searchTimer = setTimeout(runSearch,80) }
+  searchBox.onkeydown = e => {
+    if (e.key === 'Escape' && searchBox.value) { e.preventDefault(); searchBox.value = ''; runSearch() }
+    else if (e.key === 'Enter') { e.preventDefault(); clearTimeout(searchTimer); runSearch(); tree.querySelector('[data-file]')?.click() }
+  }
+  treeBox.querySelector('.sd-sort select').onchange = e => { treeSort = e.target.value; buildTree() }
+  runSearch()
   const current = tree.querySelector('[aria-current]')
   if (current) tree.scrollTop = current.getBoundingClientRect().top-tree.getBoundingClientRect().top-tree.clientHeight/2
+  const ownerCode = file => ownerOf(s,file)?.code || ctx.code
+  let doc = null
+  tree.onclick = async e => {
+    const btn = e.target.closest('button')
+    if (!btn) return
+    if (btn.dataset.copy) { try { await ctx.copy(absolute(btn.dataset.copy)) } catch (err) { ctx.toast(err.message) } return }
+    if (btn.hasAttribute('aria-expanded')) {
+      const children = btn.parentElement.nextElementSibling
+      children.hidden = !children.hidden
+      btn.setAttribute('aria-expanded',!children.hidden)
+      if (!hits) folds.set('tpl:'+btn.dataset.folder,!children.hidden)
+    } else if (btn.dataset.file && btn.dataset.file !== path) ctx.go('templates',ownerCode(btn.dataset.file),btn.dataset.file)
+  }
+  tree.ondblclick = e => {
+    const file = e.target.closest('button')?.dataset.file
+    if (!file) return
+    if (file === path) doc?.edit()
+    else { pendingEdit = file; if (ctx.go('templates',ownerCode(file),file) === false) pendingEdit = null }
+  }
+  if (!path) { panel.innerHTML = '<div class="sd-empty">暂无模板</div>'; return }
+  doc = docPanel(panel,ctx,path)
 }

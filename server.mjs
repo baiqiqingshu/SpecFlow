@@ -1,12 +1,13 @@
 ﻿import {createServer} from 'node:http'
 import {execFile} from 'node:child_process'
-import {readFileSync, existsSync, mkdtempSync, writeFileSync, rmSync} from 'node:fs'
+import {readFileSync, existsSync, mkdtempSync, writeFileSync, rmSync, watch} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {execFileSync} from 'node:child_process'
 import {appRoot, homeDir, dataDir, isRelease, config} from './core/config.mjs'
 import {ensureDemo} from './demo.mjs'
 import {handleBridge} from './core/bridge.mjs'
+import {installMiniappToHost} from './core/install.mjs'
 
 const appDir=appRoot()
 let archive
@@ -96,6 +97,29 @@ const server=createServer(async(req,res)=>{
     res.writeHead(200,{'Content-Type':types[path.split('.').pop()]+'; charset=utf-8'});res.end(body)
   }catch(e){send(400,{error:e.message})}
 })
+// 小应用“SpecFlow 桥”自动安装/更新到 OpenBitFun（%APPDATA%/openbitfun/data/miniapps/specflow-bridge/）
+// config.json：openbitfun.enabled=false 或 openbitfun.autoSync=false 关闭；源码态监听 openbitfun-app/ 变更即更新。
+// 以 SPECFLOW_PORT 环境变量指定端口的实例（测试/并行实例）默认不同步，避免把临时令牌写进宿主；SPECFLOW_OPENBITFUN_AUTOSYNC=1/0 强制开/关。
+function autoSyncMiniapp(){
+  const ob=config().openbitfun||{},force=process.env.SPECFLOW_OPENBITFUN_AUTOSYNC
+  if(force==='0'||ob.enabled===false||ob.autoSync===false) return
+  if(force!=='1'&&process.env.SPECFLOW_PORT) return console.log('OpenBitFun 小应用：以 SPECFLOW_PORT 指定端口的实例不自动同步（SPECFLOW_OPENBITFUN_AUTOSYNC=1 可强制）')
+  const label={installed:'已安装',updated:'已更新',unchanged:'已是最新',skipped:'跳过'}
+  const run=()=>{
+    try {
+      const r=installMiniappToHost()
+      const others=r.others?.length?` · 另有 ${r.others.length} 个手动导入的旧副本：${r.others.map(o=>o.path).join('、')}`:''
+      console.log(`OpenBitFun 小应用：${label[r.status]||r.status}${r.reason?`（${r.reason}）`:`  ${r.path}`}${r.status==='updated'?'（请在 OpenBitFun 中重新打开“SpecFlow 桥”）':''}${others}`)
+    } catch(e){ console.error(`OpenBitFun 小应用同步失败：${e.message}`) }
+  }
+  setTimeout(run,0)
+  if(isRelease()) return
+  let timer
+  try {
+    watch(join(appDir,'openbitfun-app'),{recursive:true},()=>{ clearTimeout(timer); timer=setTimeout(run,500) })
+      .on('error',e=>console.error(`停止监听小应用源目录：${e.message}`))
+  } catch(e){ console.error(`无法监听小应用源目录：${e.message}`) }
+}
 server.on('error',err=>{
   if(err.code==='EADDRINUSE') console.error(`${authority} 端口已被占用，请检查已有实例或设置 SPECFLOW_PORT 更换端口。`)
   else console.error(`无法监听 ${authority}：${err.message}`)
@@ -112,6 +136,7 @@ server.listen(port,host,()=>{
     console.log(`示例仓库：${demo.root}`)
   } catch(e) { console.error(`加载示例失败：${e.message}`) }
   console.log(`SpecFlow  ${origin}  | Ctrl+C 停止`)
+  autoSyncMiniapp()
   if(lan) console.warn('仅限可信内网：使用 http://服务器地址:'+port+'/?token=访问令牌 。共享单一工作树，串行写入，用户标识由服务器统一配置。')
   if(!lan && process.argv[2]==='--open-browser'){
     execFile('cmd.exe',['/d','/c','start',`${origin}/`],{windowsHide:true},err=>{

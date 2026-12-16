@@ -1,17 +1,19 @@
 ﻿import {render as entities} from './entities.mjs'
 import {render as cases} from './cases.mjs'
-import {render as docs, recommend, sendBridge} from './docs.mjs'
+import {render as docs} from './docs.mjs'
 import {render as issues} from './issues.mjs'
 import {render as help} from './help.mjs'
 import {render as bitfun} from './openbitfun.mjs'
+import {render as skills} from './skills.mjs'
 
 const $ = id => document.getElementById(id)
 const view = $('view')
-const pages = {home:'工作台',docs:'文档中心',skills:'技能工作流',knowledge:'项目知识',templates:'模板管理',needs:'需求管理',issues:'问题单',projects:'项目管理',cases:'测试用例',git:'版本仓库',settings:'本机设置',bitfun:'OpenBitFun 集成',help:'帮助'}
-const groups = {home:'研发空间',needs:'需求与测试',git:'工作区'}
-const icons = ['M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z','M5 2h9l5 5v15H5z M14 2v6h5M9 12h6M9 16h6','M13 2L4 14h7l-1 8 10-13h-8z','M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14','M3 4h18v16H3z M3 10h18M10 10v10','M9 5h12M9 12h12M9 19h12M3 5h1M3 12h1M3 19h1','M5 3v18M5 4h13l-3 4 3 4H5','M2 6V4h8l3 3h9v13H2z M2 10h20','M4 4h16v16H4z M8 12l3 3 6-7','M6 3v13m0 0a3 3 0 1 0 .1 0M18 9a3 3 0 1 0-.1 0M18 9q0 6-12 7','M3 7h5m4 0h9M3 17h10m4 0h4M8 5h4v4H8zM13 15h4v4h-4z','M8 4a3 3 0 0 0-3 3v2a3 3 0 0 1-2 3 3 3 0 0 1 2 3v2a3 3 0 0 0 3 3M16 4a3 3 0 0 1 3 3v2a3 3 0 0 0 2 3 3 3 0 0 0-2 3v2a3 3 0 0 1-3 3','M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M12 8v5M12 16.5v.5']
+const pages = {home:'工作台',needs:'需求管理',issues:'问题单',projects:'项目管理',cases:'测试用例',skills:'技能工作流',templates:'模板管理',git:'版本仓库',settings:'本机设置',bitfun:'OpenBitFun 集成',help:'帮助'}
+const groups = {home:'研发空间',skills:'工具',git:'工作区'}
+// 导航图标按页面键对应
+const icons = {home:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',needs:'M9 5h12M9 12h12M9 19h12M3 5h1M3 12h1M3 19h1',issues:'M5 3v18M5 4h13l-3 4 3 4H5',projects:'M2 6V4h8l3 3h9v13H2z M2 10h20',cases:'M4 4h16v16H4z M8 12l3 3 6-7',skills:'M13 2L4 14h7l-1 8 10-13h-8z',templates:'M3 4h18v16H3z M3 10h18M10 10v10',git:'M6 3v13m0 0a3 3 0 1 0 .1 0M18 9a3 3 0 1 0-.1 0M18 9q0 6-12 7',settings:'M3 7h5m4 0h9M3 17h10m4 0h4M8 5h4v4H8zM13 15h4v4h-4z',bitfun:'M8 4a3 3 0 0 0-3 3v2a3 3 0 0 1-2 3 3 3 0 0 1 2 3v2a3 3 0 0 0 3 3M16 4a3 3 0 0 1 3 3v2a3 3 0 0 0 2 3 3 3 0 0 0-2 3v2a3 3 0 0 1-3 3',help:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M12 8v5M12 16.5v.5'}
 const esc = value => String(value ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
-let s, code, path, page = 'home', timer, workflow
+let s, code, path, page = 'home', timer
 function toast(message) {
   clearTimeout(timer)
   $('notice').textContent = message
@@ -148,12 +150,13 @@ async function syncMeta() {
     const n = await api('state')
     if (s !== mine) return
     if (pending || n.head !== s.head) { if (++syncTries < 4) scheduleSync(); return }
-    for (const k of ['log','diff','dirty','unpushed','unpushedAll','ahead','branches']) s[k] = n[k]
+    for (const k of ['log','diff','dirty','unpushed','unpushedAll','ahead','branches','serverStale']) s[k] = n[k]
     if (filesDirty) s.files = n.files
     s.stale = false
     updateUnpushed()
+    updateServerStale()
     const busy = /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName) || view.querySelector('.sd-st,dialog[open]')
-    if (!busy && (page === 'git' || filesDirty && ['docs','templates','knowledge'].includes(page))) render()
+    if (!busy && (page === 'git' || filesDirty && ['templates','needs','projects','issues'].includes(page))) render()
     filesDirty = false
   } catch {}
 }
@@ -199,7 +202,19 @@ async function reload() {
     $('refresh').disabled = view.inert = false
   }
 }
+// 兼容入口：原「文档中心」「项目知识」已合并到所属对象页面（project → 项目管理，issue → 问题单，IR/SR/AR → 需求管理）。
+// 先按编号找对象；没有编号（或编号不是这些对象）时按文档路径找所属对象（目录前缀最长者）；都找不到去需求管理。
+function docHome(selected,file) {
+  const kinds = ['project','ir','sr','ar','issue'], items = s.items || []
+  const home = x => x.type === 'project' ? 'projects' : x.type === 'issue' ? 'issues' : 'needs'
+  let item = items.find(x => x.code === selected && kinds.includes(x.type))
+  if (!item && file) item = items.filter(x => kinds.includes(x.type) && x.path && file.startsWith(x.path.slice(0,x.path.lastIndexOf('/')+1)))
+    .sort((a,b) => b.path.length-a.path.length)[0]
+  return item ? [home(item),item.code] : ['needs',undefined]
+}
 function go(next,selected=code,file) {
+  if (next === 'docs' || next === 'knowledge') [next,selected] = docHome(selected,file)
+  if (!Object.hasOwn(pages,next)) next = 'home'
   if (view.inert || !allow(()=>go(next,selected,file))) return false
   page = !s.root && next !== 'settings' ? 'git' : next
   code = selected
@@ -207,16 +222,17 @@ function go(next,selected=code,file) {
   render()
   if (page === 'git' && s.stale) { syncTries = 0; syncMeta() }
   window.scrollTo(0,0)
-  const target = view.querySelector('.en-layout>.en-stack') || view
+  const target = view.querySelector('.en-layout>.en-main,.en-layout>.en-stack') || view
   target.tabIndex = -1
   target.focus({preventScroll:true})
   if (target !== view) target.firstElementChild.scrollIntoView({block:'nearest'})
   return true
 }
 function render() {
+  if (!Object.hasOwn(pages,page)) page = 'home'
   document.title = `${pages[page]} · SpecFlow`
   $('title').textContent = pages[page]
-  $('nav').innerHTML = Object.entries(pages).map(([key,label],i)=>`${groups[key]?`<small>${groups[key]}</small>`:''}<button title="${label}" aria-label="${label}" data-page="${key}" ${key===page?'aria-current="page"':''} ${!s.root && !['git','settings'].includes(key)?'disabled':''}><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="${icons[i]}"/></svg><span>${label}</span></button>`).join('')
+  $('nav').innerHTML = Object.entries(pages).map(([key,label],i)=>`${groups[key]?`<small>${groups[key]}</small>`:''}<button title="${label}" aria-label="${label}" data-page="${key}" ${key===page?'aria-current="page"':''} ${!s.root && !['git','settings'].includes(key)?'disabled':''}><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="${icons[key]}"/></svg><span>${label}</span></button>`).join('')
   const user = s.user || '本地工作区', repo = s.root || '尚未连接仓库'
   $('identity').title = user + ' · ' + repo
   $('identity').innerHTML = `<span aria-hidden="true">${esc([...user][0])}</span><div><b>${esc(user)}</b><small>${esc(repo)}</small></div>`
@@ -225,6 +241,7 @@ function render() {
   $('branch').querySelector('span').textContent = s.root ? `${s.branch || '未检出'} · ${s.dirty?'有改动':s.writable?'可写':'只读'}` : '连接仓库'
   $('branch').title = `Git 仓库：${$('branch').textContent.trim()}`
   updateUnpushed()
+  updateServerStale()
   updateSyncMaster()
   const current = $('nav').querySelector('[aria-current]')
   if ($('nav').scrollWidth > $('nav').clientWidth) current?.scrollIntoView({block:'nearest',inline:'nearest'})
@@ -263,7 +280,7 @@ function render() {
   else if (page==='skills') skills(el,ctx)
   else if (page==='bitfun') bitfun(el,ctx)
   else if (page==='help') help(el,ctx)
-  else docs(el,ctx)
+  else if (page==='templates') docs(el,ctx)
 }
 function updateUnpushed() {
   let badge = $('unpushed')
@@ -282,6 +299,19 @@ function updateUnpushed() {
   }
   badge.textContent = `↑${s.unpushed > 0 ? s.unpushed + ' ' : ''}未推送`
   badge.title = s.unpushedAll ? '当前分支从未推送到远程，点击查看' : `${s.unpushed} 个本地提交尚未推送到远程，点击查看`
+}
+// 源码态下后台模块只在启动时加载：后台代码在启动后被更新（state.serverStale）时提示重启，避免“新页面 + 旧后台”的诡异错误
+function updateServerStale() {
+  let badge = $('server-stale')
+  if (!s?.serverStale) return badge?.remove()
+  if (badge) return
+  badge = document.createElement('button')
+  badge.id = 'server-stale'
+  badge.type = 'button'
+  badge.textContent = '后台代码已更新，请重启服务'
+  badge.title = '页面已是新代码，后台服务仍在运行旧代码，保存可能失败。请在启动服务的窗口按 Ctrl+C 停止后重新启动（start.cmd 或 npm start），再刷新页面。'
+  badge.onclick = () => toast('页面已是新代码，后台仍是旧代码：请停止并重新启动 SpecFlow 服务后刷新页面')
+  $('refresh').before(badge)
 }
 function updateSyncMaster() {
   let btn = $('sync-master')
@@ -351,6 +381,14 @@ function toggleAhead() {
   $('push-now').focus({preventScroll:true})
 }
 document.addEventListener('keydown',e=>{ if (e.key==='Escape') closeAhead() })
+// 全局复制：任意 [data-copy-text]（web/ui.mjs copyIcon/codeTitle）点击即复制，捕获阶段拦截，不触发所在行的点击/双击
+for (const type of ['click','dblclick']) document.addEventListener(type,e=>{
+  const c = e.target.closest?.('[data-copy-text]')
+  if (!c) return
+  e.preventDefault()
+  e.stopPropagation()
+  if (type === 'click') copy(c.dataset.copyText)
+},true)
 $('nav').onclick = e => { const btn=e.target.closest('button'); if(btn) go(btn.dataset.page) }
 $('branch').onclick = ()=>go('git')
 $('refresh').onclick = reload
@@ -455,7 +493,7 @@ export function buildCommand(w, key, s, context) {
     `执行 CLI 前，请在应用目录（${s.appRoot}）打开终端，使用系统已安装的 Node 22+ 与 Git。`,
     '在同一终端执行 CLI：node ./cli.mjs list',
     `规格仓：${s.root} · 分支：${s.branch}`,`输入：${inputs||'无'}；产出：${w.output||'无'}`,
-    `已有项目或 AR 请运行 node ./cli.mjs context '${key.replaceAll("'","''")}'`]
+    `已有项目、AR 或问题单请运行 node ./cli.mjs context '${key.replaceAll("'","''")}'`]
   if (context) {
     const list = [
       ...['indexes','rules','templates','documents'].flatMap(k=>context[k].map(f=>f.path)),
@@ -466,143 +504,6 @@ export function buildCommand(w, key, s, context) {
   }
   lines.push('先核对仓库与分支，未经授权不推送、不部署。')
   return lines.join('\n')
-}
-function skills(el,ctx) {
-  const targets = [...s.items.filter(i=>i.type==='project'),...s.items.filter(i=>i.type==='ar')]
-  const flows = s.workflows
-  const TARGET_KEY = 'specflow-skill-target', FLOW_KEY = 'specflow-skill-flow'
-  const initialTarget = [code,localStorage.getItem(TARGET_KEY)].find(c=>targets.some(t=>t.code===c)) || targets[0]?.code || ''
-  if (!workflow) workflow = localStorage.getItem(FLOW_KEY) || undefined
-  const targetOptions = (query,selected)=>{
-    const q = query.trim().toLowerCase()
-    const hit = targets.filter(t=>!q || `${t.code} ${t.title}`.toLowerCase().includes(q))
-    const group = (label,type)=>{
-      const list = hit.filter(t=>t.type===type)
-      return list.length ? `<optgroup label="${label}">${list.map(t=>option(t.code,`${t.code} · ${t.title}`,t.code===selected)).join('')}</optgroup>` : ''
-    }
-    return group('项目','project') + group('AR 分配需求','ar') || '<option value="" disabled selected>无匹配项</option>'
-  }
-  const root = s.appRoot.replaceAll('\\','/').replace(/\/+$/,'')
-  el.innerHTML = `<div class="stack">${intro('工作流指令助手','选择目标和工作流，预览指令后复制，或发送到 OpenBitFun 执行。')}
-    <details class="card"><summary>安装到 OpenBitFun</summary><div class="stack">
-    <div class="row"><label>范围<select id="sfScope"><option value="--project">当前项目</option><option value="--global">全局</option></select></label>
-    <label>方式<select id="sfMethod"><option>npx</option><option>离线 CMD</option></select></label>
-    <label>操作<select id="sfAction"><option value="">安装</option><option value=" --check">检查环境</option><option value=" --update">备份并更新</option></select></label></div>
-    <textarea id="sfLine" aria-label="安装命令" readonly rows="2"></textarea>
-    <div class="row"><button id="sfCopy">复制命令</button><span role="status" id="sfStatus"></span></div>
-    <small id="sfHint"></small><small>自动检查 pptx-builder、uml-studio 和 webapp-testing 文件。安装后请在新会话验证 /sf，缺少可选技能不影响安装。</small></div></details>
-    <div class="split"><section class="card sk-flows"><div class="row sk-flows-h"><strong>工作流</strong><small>↑↓ 选择，回车复制</small></div><div id="flows" role="listbox" tabindex="0" aria-label="工作流列表"></div></section>
-    <div class="stack"><section class="card stack"><div class="grid"><label>目标（项目或 AR）<select id="target">${targetOptions('',initialTarget)}</select></label>
-    <label>搜索目标<input id="targetSearch" type="search" autocomplete="off" placeholder="按编号或标题过滤" aria-label="搜索目标"></label></div>
-    <div id="description"></div><textarea id="command" aria-label="指令预览" rows="10" readonly></textarea>
-    <div class="row"><button id="copy" class="primary">复制指令</button><button id="run" title="发送到 OpenBitFun 小应用执行">在 OpenBitFun 执行</button><button id="select">全选</button><button id="preview">预览上下文</button><button id="opendoc" type="button">打开文档</button></div></section>
-    <div id="context" class="stack" aria-live="polite"></div></div></div></div>`
-  function installLine() {
-    const offline = $('sfMethod').selectedIndex === 1
-    const prefix = offline ? `node "${root.replaceAll('/','\\')}\\install-sf.mjs"` : `npx --no-audit --no-update-notifier -- ${location.origin}/sf-install.tgz`
-    $('sfLine').value = `${prefix} ${$('sfScope').value}${$('sfAction').value}`
-    $('sfStatus').textContent = ''
-    $('sfHint').textContent = ($('sfScope').selectedIndex ? '适用于本机所有项目。' : '在目标业务项目根目录执行，安装副本含本机路径，请勿提交。') + (offline ? '请使用 Windows 命令提示符（CMD）。' : '需安装 npx 并保持服务运行；断网时请选择离线 CMD。')
-  }
-  for(const id of ['sfMethod','sfScope','sfAction']) $(id).onchange = installLine
-  installLine()
-  $('sfCopy').onclick = async()=>{
-    try { await copy($('sfLine').value); $('sfStatus').textContent = '已复制，请在终端执行' }
-    catch { $('sfLine').select(); $('sfStatus').textContent = '请按 Ctrl+C 复制' }
-  }
-  const input = $('target'), search = $('targetSearch'), command = $('command'), panel = $('context'), list = $('flows')
-  let context, revision = 0
-  const subject = ()=>targets.find(t=>t.code===input.value)
-  function paintFlows(pick) {
-    const rows = recommend(flows,subject())
-    if (pick && rows[0]?.score) workflow = rows[0].w.id
-    else if (!flows.some(f=>f.id===workflow)) workflow = rows[0]?.w.id
-    list.innerHTML = rows.map(({w,why},i)=>`<div role="option" id="wf-${esc(w.id)}" data-id="${esc(w.id)}" aria-selected="${w.id===workflow}"${why.length?' class="rec"':''}><span class="sk-t">${esc(w.title)}${why.length?`<i>${i===0?'首选':'推荐'}</i>`:''}</span><small>${esc(w.stage)} · ${esc(w.id)}</small>${why.length?`<span class="sk-why">${why.map(x=>`<em>${esc(x)}</em>`).join('')}</span>`:''}</div>`).join('') || '<div class="muted">暂无可用工作流</div>'
-  }
-  function pickFlow(id) {
-    workflow = id
-    localStorage.setItem(FLOW_KEY,id)
-    update()
-  }
-  function update() {
-    const w = flows.find(f=>f.id===workflow) || flows[0]
-    const id = input.value.trim()
-    $('copy').disabled = $('run').disabled = !id || !w
-    $('preview').disabled = !targets.some(t=>t.code===id)
-    if (!w) { command.value='暂无可用工作流'; return }
-    for (const o of list.children) {
-      const on = o.dataset.id===w.id
-      o.setAttribute('aria-selected',on)
-      if (on) { list.setAttribute('aria-activedescendant',o.id); o.scrollIntoView({block:'nearest'}) }
-    }
-    const inputs = [].concat(w.inputs || []).join('、')
-    $('description').innerHTML=`<h2>${esc(w.title)}</h2><div class="muted">输入：${esc(inputs)}<br>产出：${esc(w.output)}</div>`
-    command.value = buildCommand(w, id || '<编号>', s, context)
-  }
-  list.onclick = e=>{
-    const o = e.target.closest('[role=option]')
-    if (o) pickFlow(o.dataset.id)
-  }
-  list.onkeydown = e=>{
-    const rows = [...list.querySelectorAll('[role=option]')]
-    const at = rows.findIndex(o=>o.dataset.id===workflow)
-    const to = {ArrowDown:at+1,ArrowUp:at-1,Home:0,End:rows.length-1}[e.key]
-    if (to!==undefined && rows.length) { e.preventDefault(); pickFlow(rows[Math.max(0,Math.min(rows.length-1,to))].dataset.id) }
-    else if (e.key==='Enter' && !$('copy').disabled) { e.preventDefault(); copy(command.value) }
-  }
-  input.onchange = ()=>{
-    localStorage.setItem(TARGET_KEY,input.value)
-    revision++; context=null; panel.replaceChildren()
-    paintFlows(true)
-    update()
-  }
-  search.oninput = ()=>{
-    const keep = input.value
-    input.innerHTML = targetOptions(search.value,keep)
-    if (input.value!==keep) input.onchange()
-  }
-  $('copy').onclick = ()=>copy(command.value)
-  $('run').onclick = async ()=>{
-    const id = input.value.trim(), w = flows.find(f=>f.id===workflow) || flows[0]
-    if (!id || !w) { toast('请先选择目标和工作流'); return }
-    $('run').disabled = true
-    try { await sendBridge(ctx,w,id,subject(),command.value) } catch(e) { toast(e.message) }
-    finally { update() }
-  }
-  $('opendoc').onclick = ()=>{
-    const id = input.value.trim()
-    if (id) go('docs',id)
-    else toast('请先输入项目或 AR 编号')
-  }
-  $('select').onclick = ()=>{command.focus();command.select()}
-  paintFlows(!flows.some(f=>f.id===workflow))
-  $('preview').onclick = async ()=>{
-    const request = ++revision
-    code = input.value.trim()
-    panel.textContent='正在读取上下文…'
-    try {
-      const result = await api('context',{code})
-      if (request!==revision || !el.isConnected) return
-      context = result
-      update()
-      panel.innerHTML = `<details class="card" open><summary>上下文 · ${esc(code)}</summary>${pre(JSON.stringify(context,null,2))}</details>`
-      for (const project of context.projects) for (const repo of project.repositories) {
-        const form = document.createElement('form')
-        form.className='card stack'
-        form.innerHTML=`<h2>${esc(project.code)} / ${esc(repo.id)}</h2><div class="muted">${esc(repo.root || (repo.state==='ambiguous'?'匹配到多个仓库，请缩小搜索范围':'未匹配仓库，请检查本机设置'))}</div>
-          <div class="grid"><label>基线<input required name="base" value="${esc(repo.base)}"></label><label>目标分支<input required name="branch" value="${esc(repo.branch)}"></label></div>
-          <button ${repo.root?'':'disabled'}>比较本地分支</button><div></div>`
-        panel.append(form)
-        submit(form,async data=>{
-          if(!confirm(`确认比较 ${repo.id} 的 ${data.base} 与 ${data.branch}？`)) return
-          form.lastElementChild.replaceChildren()
-          const diff = await api('compare',{project:project.code,repo:repo.id,...data})
-          form.lastElementChild.innerHTML=pre(JSON.stringify(diff,null,2))
-        })
-      }
-    } catch(e) { if(request===revision) panel.textContent=e.message }
-  }
-  update()
 }
 // 左侧导航栏宽度拖动（追加式增强，双击手柄恢复默认）
 ;(() => {

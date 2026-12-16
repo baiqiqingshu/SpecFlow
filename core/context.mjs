@@ -110,8 +110,15 @@ export function context(s,code){
   const items=new Map(visible.map(i=>[i.code,i])), selected=items.get(code)
   if(!['ar','project','issue'].includes(selected?.type)) throw Error('请选择 AR、项目或问题单编号')
   const chain=i=>ancestors(items,i)
-  const projects=selected.type==='project'?[selected]:visible.filter(i=>i.type==='project'&&selected.projectIds?.includes(i.code))
-  const ars=selected.type==='ar'?[selected]:selected.type==='issue'?[]:visible.filter(i=>i.type==='ar'&&i.projectIds?.includes(code))
+  // 问题单：reqIds 中的 AR，以及 IR/SR 下的全部 AR，按 AR 的方式纳入 requirements 与 documents；
+  // 项目取问题单 projectIds ∪ 这些 AR 的 projectIds。
+  const reqs=selected.type==='issue'?(selected.reqIds||[]).map(c=>items.get(c)).filter(r=>['ir','sr','ar'].includes(r?.type)):[]
+  const reqCodes=new Set(reqs.map(r=>r.code))
+  const ars=selected.type==='ar'?[selected]
+    :selected.type==='issue'?visible.filter(i=>i.type==='ar'&&chain(i).some(x=>reqCodes.has(x.code)))
+    :visible.filter(i=>i.type==='ar'&&i.projectIds?.includes(code))
+  const projectCodes=new Set([...(selected.projectIds||[]),...(selected.type==='issue'?ars.flatMap(a=>a.projectIds||[]):[])])
+  const projects=selected.type==='project'?[selected]:visible.filter(i=>i.type==='project'&&projectCodes.has(i.code))
   const files=s.files||{}, indexes=[], templates=[], rules=[], specs=[], documents=[]
   const arDirs=new Map(), modules=new Map(projects.map(p=>[p.code,new Set()]))
   const arByCode=new Map(ars.map(a=>[a.code,a]))
@@ -182,7 +189,12 @@ export function context(s,code){
       uncovered:coverage.filter(x=>!x.covered).map(x=>x.code)}
   })
   const localRepos=projects.some(p=>p.repositories?.length)?repositories():[]
-  return {selected:brief(selected),indexes,templates,rules,specs,documents,requirements,
+  // 问题单直接关联的项目与需求（含无 AR 的 IR/SR），便于核对关联范围
+  const links=selected.type==='issue'?{links:{
+    projects:(selected.projectIds||[]).map(c=>items.get(c)).filter(p=>p?.type==='project').map(brief),
+    requirements:reqs.map(brief)
+  }}:{}
+  return {selected:brief(selected),...links,indexes,templates,rules,specs,documents,requirements,
     projects:projects.map(p=>({...brief(p),mode:p.mode,repositories:(p.repositories||[]).map(r=>({
       id:r.id,kind:r.kind,base:r.defaultBranch||'main',branch:`feature/${String(code).replace(/[^\w-]+/g,'-')}`,
       ...resolveRepo(localRepos,r)
