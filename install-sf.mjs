@@ -8,14 +8,14 @@ import {fileURLToPath} from 'node:url'
 const here = dirname(fileURLToPath(import.meta.url))
 const read = path => fs.readFileSync(path,'utf8')
 const binding = join(here,'instance.json')
-const {root,node,version} = fs.existsSync(binding) ? JSON.parse(read(binding)) :
+const {root,node,version,skills} = fs.existsSync(binding) ? JSON.parse(read(binding)) :
   {root:here,node:process.execPath,version:JSON.parse(read(join(here,'package.json'))).version}
 const args = process.argv.slice(2)
 const project = resolve('.agents/skills')
 const globalDir = join(process.env.APPDATA || join(homedir(),'AppData/Roaming'),'openbitfun/skills')
 const base = args.includes('--global') ? globalDir : project
 const target = join(base,'sf')
-const source = join(root,'.agents/skills/sf')
+const source = skills || join(root,'.agents/skills/sf')
 
 async function install() {
   if(args.some(a=>!['--global','--project','--check','--update'].includes(a)) || (args.includes('--global') && args.includes('--project'))) throw Error('请选择 --project 或 --global，可附加 --check 或 --update')

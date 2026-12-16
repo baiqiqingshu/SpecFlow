@@ -1,7 +1,46 @@
 import {editor, icon, markdown} from './editor.mjs'
 import {buildCommand} from './main.mjs'
+import {states} from './entities.mjs'
 
 const folds = new Map()
+let pendingEdit = null
+const SIDE_KEY = 'specflow-side-off'
+const stateFlows = {
+  draft:['interview','refine'], analyzing:['refine','spec-check','design','ppt','cases'],
+  developing:['implement','review','reconcile','test'], paused:['reconcile','branch'],
+  done:['delivery','deploy','spec-update','archive'], archived:['archive','debt']
+}
+const projectFlows = ['spec-init','spec-update','spec-check','debt']
+const docFlows = [
+  [/(^|\/)requirement\.md$/,['interview','refine','spec-check']], [/(^|\/)design\.md$/,['design','review']],
+  [/(^|\/)delivery\.md$/,['delivery','test','deploy']], [/(^|\/)plan\.md$/,['implement']],
+  [/(^|\/)spec-delta\.md$/,['spec-update']], [/(^|\/)cases(-delta)?\.md$|(^|\/)cases\//,['cases']],
+  [/\/spec\/index\.md$/,['spec-init','spec-update','spec-check']], [/\/spec\//,['spec-update','spec-check']]
+]
+
+export function recommend(flows, item, docName = '', path = '') {
+  const hit = new Map()
+  const add = (id, score, why) => {
+    const h = hit.get(id) || {score:0, why:[]}
+    h.score += score
+    if (!h.why.includes(why)) h.why.push(why)
+    hit.set(id,h)
+  }
+  if (item?.type === 'project') projectFlows.forEach((id,i) => add(id,10-i,'项目规范'))
+  else if (item && stateFlows[item.status]) stateFlows[item.status].forEach((id,i) => add(id,10-i,`状态·${states.get(item.status)}`))
+  const rule = docFlows.find(([re]) => re.test(path))
+  if (rule) rule[1].forEach((id,i) => add(id,8-i,`文档·${docName || base(path)}`))
+  return flows.map((w,i) => ({w, i, score:hit.get(w.id)?.score || 0, why:hit.get(w.id)?.why || []}))
+    .sort((a,b) => b.score-a.score || a.i-b.i)
+}
+
+export async function sendBridge(ctx, w, code, item, prompt) {
+  const project = item?.type === 'project' ? item.code : item?.projectIds?.[0] || ''
+  const res = await ctx.api('bridgeEnqueue',{title:`${w.title} · ${code}`, prompt:prompt || buildCommand(w,code,ctx.s,null), workflow:w.id, code, project})
+  let n = res?.pending ?? res?.queue
+  if (n == null) try { n = (await ctx.api('bridgeStatus')).pending } catch {}
+  ctx.toast(`已发送到 OpenBitFun，队列 ${n ?? '—'}`)
+}
 
 const spec = {
   index:'规范索引', rules:'项目规则', 'business-rules':'业务规则', architecture:'架构设计', database:'数据库设计',
@@ -102,6 +141,8 @@ export function render(el, ctx) {
   const path = [ctx.path, target+'index.md', target+'requirement.md', list.find(p => p.startsWith(target)), list[0]].find(p => paths.has(p))
   const root = document.createElement('section')
   root.className = 'sf-docs'
+  if (!templates) root.classList.add('with-side')
+  if (!templates && localStorage.getItem(SIDE_KEY)) root.dataset.side = 'off'
   el.replaceChildren(root)
   const title = templates ? '文档模板' : knowledge ? '项目知识' : '文档目录'
   const picker = knowledge && project ? `<select aria-label="选择项目">${projects.map(x => `<option value="${esc(x.code)}" ${x === project?'selected':''}>${esc(x.title)} · ${esc(x.code)}</option>`).join('')}</select>` : ''
@@ -368,6 +409,75 @@ export function render(el, ctx) {
     renderAssets()
   }
 
+  let flushHook = () => Promise.resolve(true)
+  if (!templates) {
+    const kinds = ['project','ir','sr','ar']
+    const pOwner = path ? ownerOf(path) : null
+    const subject = kinds.includes(pOwner?.type) ? pOwner : kinds.includes(selected?.type) ? selected : project
+    const code = subject?.code
+    const ranked = recommend(s.workflows || [], subject, path ? filename(path) : '', path || '')
+    const topId = ranked[0]?.score ? ranked[0].w.id : ''
+    const flowHtml = ({w,why}) => `<div class="sd-flow${why.length ? ' rec' : ''}${w.id === topId ? ' top' : ''}"><button type="button" class="sd-flow-main" data-wf="${esc(w.id)}" title="复制 /sf ${esc(w.id)} ${esc(code || '')} 指令" ${code ? '' : 'disabled'}><span class="sd-flow-t">${esc(w.title)}${w.id === topId ? '<i>首选</i>' : ''}</span><small>${esc(w.stage)} · ${esc(w.id)}</small>${why.length ? `<span class="sd-why">${why.map(x => `<em>${esc(x)}</em>`).join('')}</span>` : ''}</button><button type="button" class="sd-flow-run" data-wfrun="${esc(w.id)}" title="在 OpenBitFun 执行" aria-label="在 OpenBitFun 执行：${esc(w.title)}" ${code ? '' : 'disabled'}>执行</button></div>`
+    const recs = ranked.filter(r => r.why.length), others = ranked.filter(r => !r.why.length)
+    const status = subject?.status
+    const stateOptions = [...states.entries()]
+    if (status && !states.has(status)) stateOptions.push([status,`${status}（历史值）`])
+    const side = document.createElement('aside')
+    side.className = 'sd-side'
+    side.setAttribute('aria-label','技能工作流')
+    side.innerHTML = `<div class="sd-side-head"><strong>技能工作流</strong><button type="button" class="sd-icon" data-side="toggle" aria-expanded="${root.dataset.side !== 'off'}" title="折叠或展开技能工作流" aria-label="折叠或展开技能工作流">${icon('arrow')}</button></div>
+      <div class="sd-side-body"><div class="sd-subject">${subject ? `<small>${types[subject.type]}</small><span><b>${esc(subject.code)}</b> ${esc(subject.title)}</span>` : '<small>暂无当前需求或项目</small>'}</div>
+      ${subject ? `<label class="sd-state"><span>状态${status && states.has(status) ? `<span class="en-tag" data-status="${esc(status)}">${esc(states.get(status))}</span>` : '<span class="en-tag">未设置</span>'}</span><select data-side="state" aria-label="修改${esc(subject.code)}状态" ${s.writable ? '' : 'disabled'}>${status ? '' : '<option value="" selected disabled>未设置</option>'}${stateOptions.map(([id,text]) => `<option value="${esc(id)}" ${id === status ? 'selected' : ''}>${esc(text)}</option>`).join('')}</select>${s.writable ? '' : '<small>当前分支只读，无法修改状态</small>'}</label>` : ''}
+      <div class="sd-flows">${recs.length ? `<div class="sd-flows-h">推荐</div>${recs.map(flowHtml).join('')}<div class="sd-flows-h">全部工作流</div>` : ''}${others.map(flowHtml).join('') || (ranked.length ? '' : '<div class="sd-empty">暂无可用工作流</div>')}</div>
+      <div class="sd-bridge" role="status"></div></div>`
+    root.append(side)
+    const bridgeBox = side.querySelector('.sd-bridge')
+    const paintBridge = async () => {
+      let on = '0', text = 'OpenBitFun 状态不可用，可点击复制'
+      try {
+        const b = await ctx.api('bridgeStatus')
+        on = b?.connected ? '1' : '0'
+        text = b?.connected ? `OpenBitFun 已连接 · 队列 ${b.pending ?? 0}` : 'OpenBitFun 小应用未连接，可点击复制'
+      } catch {}
+      if (!bridgeBox.isConnected) return
+      bridgeBox.dataset.on = on
+      bridgeBox.textContent = text
+    }
+    paintBridge()
+    const poll = setInterval(() => bridgeBox.isConnected ? paintBridge() : clearInterval(poll),10000)
+    side.onclick = async e => {
+      const btn = e.target.closest('button')
+      if (!btn) return
+      try {
+        if (btn.dataset.side === 'toggle') {
+          const off = root.dataset.side !== 'off'
+          if (off) { root.dataset.side = 'off'; localStorage.setItem(SIDE_KEY,'1') } else { delete root.dataset.side; localStorage.removeItem(SIDE_KEY) }
+          btn.setAttribute('aria-expanded',String(!off))
+          return
+        }
+        const w = (s.workflows || []).find(x => x.id === (btn.dataset.wf || btn.dataset.wfrun))
+        if (!w || !code) return
+        if (btn.dataset.wf) return await ctx.copy(buildCommand(w,code,s,null))
+        btn.disabled = true
+        try { await sendBridge(ctx,w,code,subject); paintBridge() } finally { btn.disabled = false }
+      } catch (err) { ctx.toast(err.message) }
+    }
+    const stateSelect = side.querySelector('select[data-side=state]')
+    if (stateSelect) stateSelect.onchange = async () => {
+      const value = stateSelect.value
+      if (!s.writable) { stateSelect.value = status || ''; return ctx.toast('当前分支只读，无法修改状态') }
+      stateSelect.disabled = true
+      try {
+        if (!(await flushHook())) throw Error('当前文档尚未保存成功，请先处理后再修改状态')
+        await ctx.save({op:'upsert',item:{...subject,status:value}})
+        ctx.toast(`${subject.code} 状态已改为「${states.get(value) || value}」`)
+      } catch (err) {
+        ctx.toast(err.message)
+        if (stateSelect.isConnected) { stateSelect.value = status || ''; stateSelect.disabled = false }
+      }
+    }
+  }
+
   if (!path) {
     tree.textContent = '暂无文件'
     if (assetHost) tree.append(assetHost)
@@ -377,7 +487,7 @@ export function render(el, ctx) {
   const owner = ownerOf(path)
   const local = owner?.type === 'project' ? owner : projects.find(x => x.code === owner?.projectIds?.[0])
   const tpl = [local && dir(local.path)+'templates/'+base(path), globalTemplates+base(path)].find(p => p && p !== path && exists(p))
-  const created = exists(path)
+  let created = exists(path)
   const initial = body(created ? files[path] : tpl ? files[tpl] : '')
   const managed = !created || files[path].match(front)?.[0].split(/\r?\n/).includes('specflow: 1')
   const writable = s.writable && managed && path.endsWith('.md') && (templates || ['ar','issue'].includes(owner?.type) || (local && dir(path) === dir(local.path)+'spec/'))
@@ -385,54 +495,101 @@ export function render(el, ctx) {
   const tool = (id,label,key = '',cls = '') => `<button type="button" data-action="${id}" class="${cls}">${key ? icon(key) : ''}${label}</button>`
   panel.innerHTML = `<div class="sd-head"><div class="sd-location"><h2>${esc(caption)}</h2><div class="sd-path">${esc(path)}</div></div>${copy(path,filename(path))}<div class="sd-actions"></div></div><div class="sd-content"></div>`
   const actions = panel.querySelector('.sd-actions'), content = panel.lastElementChild
-  let draft, saving = false
+  let draft, saving = null, dirty = false, discard = false, timer, shown = initial, lastText = initial
   function view() {
     draft = null
+    dirty = false
     actions.innerHTML = (['ar','project'].includes(owner?.type) ? tool('skills','技能') : '') +
       ((s.workflows || []).length ? `<span style="position:relative;display:inline-flex"><button type="button" data-action="cmd">复制指令</button></span>` : '') +
       (writable ? tool('edit',created?'编辑':'创建','edit','sd-main') : `<small>${managed ? '只读' : '非受管文档 · 只读'}</small>`)
     const hint = !created && tpl ? `模板预览 · ${tpl}` : templates ? '项目模板优先于全局同名模板' : ''
     content.innerHTML = `${hint ? `<div class="sd-hint">${esc(hint)}</div>` : ''}<article class="sd-md"></article>`
-    if (initial) markdown(content.lastElementChild,initial,esc)
+    if (shown) markdown(content.lastElementChild,shown,esc)
     else content.lastElementChild.innerHTML = `<div class="sd-empty">${created ? '正文为空' : writable ? '尚未创建，点击「创建」开始编写。' : '尚未创建'}</div>`
   }
+  const stamp = () => new Date().toTimeString().slice(0,8)
+  function setStatus(kind, msg = '') {
+    const box = actions.querySelector('.sd-st')
+    if (!box) return
+    box.dataset.state = kind
+    if (kind === 'error') {
+      box.innerHTML = `<button type="button" data-action="retry" title="${esc(msg)}">保存失败（点击重试）</button>`
+      return
+    }
+    box.textContent = kind === 'dirty' ? '未保存…' : kind === 'saving' ? '保存中…' : kind === 'saved' ? `已保存 ${stamp()}` : created ? '编辑中' : '新建中'
+  }
+  function schedule() {
+    clearTimeout(timer)
+    timer = setTimeout(() => flush().catch(() => {}),1200)
+  }
+  function flush(force = false) {
+    clearTimeout(timer)
+    if (!draft || !writable) return Promise.resolve(true)
+    if (saving) return saving.then(() => flush(force))
+    if (!dirty && !force) return Promise.resolve(true)
+    let text
+    try { text = draft.read() } catch (err) { setStatus('error',err.message); ctx.toast(err.message); return Promise.resolve(false) }
+    if (!force && text === lastText) { dirty = false; setStatus('saved'); return Promise.resolve(true) }
+    setStatus('saving')
+    return saving = (async () => {
+      try {
+        const res = await ctx.api('mutate',{op:'doc',path,text,head:ctx.s.head})
+        if (res?.head) ctx.s.head = res.head
+        const old = ctx.s.files?.[path]
+        if (ctx.s.files) ctx.s.files[path] = (old?.match(front)?.[0] ?? `---\nspecflow: 1\npath: ${JSON.stringify(path)}\n---\n`) + text
+        lastText = shown = text
+        created = true
+        if (draft && root.isConnected) {
+          try { dirty = draft.read() !== text } catch { dirty = true }
+          setStatus(dirty ? 'dirty' : 'saved')
+          if (dirty) schedule()
+        } else dirty = false
+        return true
+      } catch (err) {
+        dirty = true
+        if (root.isConnected) { setStatus('error',err.message); ctx.toast(`保存失败：${err.message}`) }
+        return false
+      } finally { saving = null }
+    })()
+  }
+  flushHook = flush
   function leave() {
-    return !saving && (!draft?.dirty() || confirm('有未保存的修改，确定放弃并离开？'))
+    if (!draft || discard || (!saving && !dirty)) return true
+    return flush().then(ok => ok || (discard = confirm('自动保存失败，当前修改尚未保存，确定放弃并离开？')))
   }
   function edit() {
-    actions.innerHTML = `<small role="status">${created?'编辑中':'新建中'}</small>` +
-      (tpl ? tool('apply','套用模板','template') : '') + tool('cancel','取消') + tool('save','保存','save','sd-main')
+    if (draft) return
+    actions.innerHTML = `<span class="sd-st" role="status"></span>` +
+      (tpl ? tool('apply','套用模板','template') : '') + tool('done','完成') + tool('save','保存','save','sd-main')
     if (tpl) actions.querySelector('[data-action=apply]').title = tpl
-    actions.lastElementChild.title = '保存 (Ctrl+S)'
-    draft = editor(content,initial,ctx,() => { actions.firstElementChild.textContent = '未保存' },
+    actions.lastElementChild.title = '立即保存 (Ctrl+S)'
+    lastText = shown
+    dirty = false
+    draft = editor(content,shown,ctx,() => { dirty = true; setStatus('dirty'); schedule() },
       assetOwner ? {assets:async () => {
         try { return (await ctx.api('assetsList',{code:assetOwner.code})).assets }
         catch { return [] }
       }} : undefined)
+    setStatus('idle')
     ctx.setGuard(leave)
   }
-  function cancel() {
-    if (!leave()) return
+  content.addEventListener('focusout',e => {
+    if (draft && !content.contains(e.relatedTarget) && actions.querySelector('.sd-st')?.dataset.state !== 'error') flush().catch(() => {})
+  })
+  async function done() {
+    if (!(await flush())) {
+      if (!confirm('保存失败，当前修改尚未保存，确定放弃并退出编辑？')) return
+      discard = true
+    }
+    clearTimeout(timer)
     ctx.setGuard(null)
     view()
     actions.lastElementChild.focus()
   }
-  async function save() {
-    if (saving || !draft || !writable) return
-    const text = draft.read()
-    if (created && text === initial) return cancel()
-    saving = root.inert = true
-    actions.firstElementChild.textContent = '保存中…'
-    try {
-      await ctx.save({op:'doc',path,text})
-      ctx.setGuard(null)
-      ctx.toast('已保存')
-      if (root.isConnected) ctx.go(page,owner?.code || ctx.code,path)
-    } finally {
-      saving = root.inert = false
-      actions.firstElementChild.textContent = '未保存'
-    }
-  }
+  document.addEventListener('visibilitychange',function hide() {
+    if (!root.isConnected) return document.removeEventListener('visibilitychange',hide)
+    if (document.hidden && draft && dirty) flush().catch(() => {})
+  })
   tree.onclick = e => {
     const btn = e.target.closest('button')
     if (btn?.hasAttribute('aria-expanded')) {
@@ -444,6 +601,12 @@ export function render(el, ctx) {
       const file = btn.dataset.file
       ctx.go(page,ownerOf(file)?.code || ctx.code,file)
     }
+  }
+  tree.ondblclick = e => {
+    const file = e.target.closest('button')?.dataset.file
+    if (!file) return
+    if (file === path) { if (writable && !draft) edit() }
+    else { pendingEdit = file; ctx.go(page,ownerOf(file)?.code || ctx.code,file) }
   }
   if (picker) root.querySelector('select').onchange = e => {
     const code = e.target.value
@@ -459,7 +622,7 @@ export function render(el, ctx) {
       return
     }
     const btn = e.target.closest('button')
-    if (!btn || saving) return
+    if (!btn) return
     try {
       if (btn.dataset.copy) return await ctx.copy(absolute(btn.dataset.copy))
       switch (btn.dataset.action) {
@@ -493,8 +656,12 @@ export function render(el, ctx) {
           return
         }
         case 'edit': return edit()
-        case 'cancel': return cancel()
-        case 'save': return await save()
+        case 'done': return await done()
+        case 'retry': case 'save': {
+          if (!(await flush(btn.dataset.action === 'save' && !created))) return
+          ctx.toast('已保存')
+          return
+        }
         case 'apply':
           if (confirm(`用 ${tpl} 替换当前正文？保存后生效。`)) draft.replace(body(files[tpl]))
       }
@@ -504,10 +671,12 @@ export function render(el, ctx) {
     if (!draft || e.isComposing) return
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
       e.preventDefault()
-      save().catch(err => ctx.toast(err.message))
-    } else if (e.key === 'Escape') cancel()
+      flush(!created).then(ok => ok && ctx.toast('已保存')).catch(err => ctx.toast(err.message))
+    } else if (e.key === 'Escape') done()
   }
   view()
+  if (pendingEdit === path) { pendingEdit = null; if (writable) edit() }
+  pendingEdit = null
   const current = tree.querySelector('[aria-current]')
   if (current) tree.scrollTop = current.getBoundingClientRect().top-tree.getBoundingClientRect().top-tree.clientHeight/2
 }

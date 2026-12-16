@@ -1,6 +1,7 @@
 let filterStatus = ''
 let sortMode = 'updated-desc'
 
+export const states = new Map([['draft','草稿'], ['analyzing','分析中'], ['developing','开发中'], ['paused','挂起'], ['done','已完成'], ['archived','已归档']])
 const labels = { project: '项目', ir: '初始需求', sr: '系统需求', ar: '分配需求' }
 const next = { ir: 'sr', sr: 'ar' }
 const parentType = { sr: 'ir', ar: 'sr' }
@@ -38,7 +39,6 @@ export function render(el, ctx) {
   const tag = (value, statusKey = '') => `<span class="en-tag"${statusKey ? ` data-status="${h(statusKey)}"` : ''}>${h(value)}</span>`
   const empty = text => `<div class="en-empty">${h(text)}</div>`
   const title = i => `<b>${h(i.code)}</b> ${h(i.title)}`
-  const states = new Map([['draft','草稿'], ['analyzing','分析中'], ['developing','开发中'], ['paused','挂起'], ['done','已完成'], ['archived','已归档']])
   const status = i => states.get(i.status) || i.status || labels[i.type]
   const statusTag = i => tag(status(i), i.status && states.has(i.status) ? i.status : '')
   const line = i => `<button type="button" class="en-line" data-action="open" data-code="${h(i.code)}"><span>${title(i)}</span>${statusTag(i)}</button>`

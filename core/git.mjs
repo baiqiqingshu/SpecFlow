@@ -1,10 +1,10 @@
 import {execFileSync} from 'node:child_process'
-import {lstatSync,mkdirSync,readFileSync,readdirSync,writeFileSync} from 'node:fs'
+import {lstatSync,mkdirSync,readdirSync} from 'node:fs'
 import {join,resolve,parse,relative,dirname} from 'node:path'
-import {fileURLToPath} from 'node:url'
+import {readText,readBuffer,readMany,writeText,writeBuffer} from './fsio.mjs'
+import {config as appConfig,dataDir} from './config.mjs'
 
-const app=resolve(fileURLToPath(new URL('../',import.meta.url)))
-const config=join(app,'.local','git.json')
+const config=join(dataDir(),'git.json')
 const stat=p=>lstatSync(p,{throwIfNoEntry:false})
 function check(ok,message){if(!ok) throw Error(message)}
 
@@ -21,13 +21,13 @@ function safe(path,file=false){
 }
 function settings(){
   safe(config,true)
-  return stat(config)?JSON.parse(readFileSync(config,'utf8')):{root:'',users:{}}
+  return stat(config)?JSON.parse(readText(config)):{root:'',users:{}}
 }
 function git(root,...args){
   const env={...process.env,GIT_TERMINAL_PROMPT:'0'}
   for(const key of Object.keys(env)) if(/^GIT_(DIR|WORK_TREE|INDEX_FILE|COMMON_DIR|OBJECT_DIRECTORY|NAMESPACE)$/i.test(key)) delete env[key]
   try {
-    return execFileSync('git',['--literal-pathspecs','-c','core.quotepath=false',...args],{
+    return execFileSync(appConfig().gitPath||'git',['--literal-pathspecs','-c','core.quotepath=false',...args],{
       cwd:root,env,encoding:'utf8',stdio:['ignore','pipe','pipe'],windowsHide:true,maxBuffer:32*1024*1024
     }).replace(/\r?\n$/,'')
   } catch(e){
@@ -116,7 +116,7 @@ function select(action,data){
       git(root,'clone','--branch','master','--',data.url,'.')
     }else{
       git(root,'init','--initial-branch=master')
-      writeFileSync(join(root,'.gitignore'),'.local/\n',{flag:'wx'})
+      writeText(join(root,'.gitignore'),'.local/\n',{flag:'wx'})
       git(root,'add','--','.gitignore')
       git(root,...identity(user),'commit','-m','初始化 SpecFlow','--only','--','.gitignore')
       if(data.url) git(root,'remote','add','--','origin',data.url)
@@ -130,7 +130,7 @@ function select(action,data){
   cfg.root=root
   cfg.users[root]=user
   mkdirSync(dirname(config),{recursive:true})
-  writeFileSync(safe(config,true),JSON.stringify(cfg),{mode:0o600})
+  writeText(safe(config,true),JSON.stringify(cfg),{mode:0o600})
 }
 export function gitAction(action,data={}){
   if(['init','open','clone'].includes(action)) select(action,data)
@@ -183,19 +183,21 @@ export function readAttachment(path,size){
   check(attachment(path) && git(root,'ls-files','-z','--',path)===path+'\0','非受管附件')
   const file=target(root,path)
   check(stat(file)?.size===4*Math.ceil(size/3),'附件不存在或长度不符')
-  return readFileSync(file).toString('latin1')
+  return readBuffer(file).toString('latin1')
 }
 export function readFiles(){
   const {root}=settings()
   const files={}
   if(!hasRepo(root)) return files
   repo(root)
+  const map=new Map()
   for(const path of git(root,'ls-files','-z','--',...managedRoots).split('\0')){
     if(!managed(path)) continue
     if(inAssets(path) && !isTextAsset(path)) continue
     const file=target(root,path)
-    if(stat(file)) files[path]=readFileSync(file,'utf8')
+    if(stat(file)) map.set(file,path)
   }
+  for(const [file,text] of readMany([...map.keys()])) files[map.get(file)]=text
   return files
 }
 export function saveFiles(files,head,message){
@@ -229,7 +231,8 @@ export function saveFiles(files,head,message){
   check(prompt || (typeof message==='string' && message.trim() && !message.includes('\0')),'提交信息不能为空')
   for(const [file,text,flag] of writes){
     mkdirSync(dirname(file),{recursive:true})
-    writeFileSync(safe(file,true),text,{flag})
+    if(typeof text==='string') writeText(safe(file,true),text,{flag})
+    else writeBuffer(safe(file,true),text,{flag})
   }
   check(current(root)===branch && headOf(root)===head,'分支或 HEAD 已变化，请检查工作区')
   if(deletes.length) git(root,'rm','--',...deletes)
@@ -254,7 +257,7 @@ export function readAsset(path){
   const s=stat(file)
   check(s?.isFile() && s.size<=assetLimit,'资产不存在或超过 8 MiB')
   const binary=!isTextAsset(path)
-  const data=readFileSync(file)
+  const data=readBuffer(file)
   return binary
     ? {path,base64:data.toString('base64'),size:s.size,binary:true}
     : {path,text:data.toString('utf8'),size:s.size,binary:false}

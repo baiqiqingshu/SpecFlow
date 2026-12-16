@@ -1,20 +1,31 @@
-import {lstatSync,mkdirSync,writeFileSync} from 'node:fs'
-import {resolve} from 'node:path'
+import {execFileSync} from 'node:child_process'
+import {cpSync,lstatSync,mkdirSync,rmSync} from 'node:fs'
+import {basename,join,resolve} from 'node:path'
 import {dispatch} from './core/dispatch.mjs'
+import {config,dataDir,homeDir} from './core/config.mjs'
 
-const root=resolve('.local/demo-repo')
-const config='.local/git.json'
 const branch='users/demo/booking'
 const stat=path=>lstatSync(path,{throwIfNoEntry:false})
 
-function demo(){
-  const local=stat('.local')
-  if(local && !local.isDirectory()) throw Error('.local 必须是普通目录')
-  if(stat(config)) throw Error('已有 .local/git.json，拒绝覆盖当前配置')
-  if(stat(root)) throw Error(`示例目录已存在，拒绝覆盖：${root}`)
-  if(!local) mkdirSync('.local')
-  mkdirSync(root)
-  writeFileSync(config,JSON.stringify({root:'',users:{}}),{flag:'wx',mode:0o600})
+export function ensureDemo(dir=dataDir()){
+  const root=resolve(dir,'demo-repo'),code=resolve(dir,'demo-code'),seed=join(homeDir(),'demo','code'),spec=join(homeDir(),'demo','spec')
+  if(!stat(code) && stat(seed)) cpSync(seed,code,{recursive:true})
+  if(stat(root)) return {root,branch,created:false}
+  mkdirSync(root,{recursive:true})
+  try { stat(spec) ? preset(root,spec) : demo(root) } catch(e) { rmSync(root,{recursive:true,force:true});throw e }
+  return {root,branch,created:true}
+}
+
+function preset(root,spec){
+  const initial=dispatch('init',{root,user:'demo'})
+  dispatch('create',{branch,head:initial.head})
+  cpSync(spec,root,{recursive:true})
+  const git=(...args)=>execFileSync(config().gitPath||'git',['-c','user.name=demo','-c','user.email=demo@specflow.invalid',...args],{cwd:root,stdio:'ignore',windowsHide:true})
+  git('add','-A')
+  git('commit','-m','载入示例数据')
+}
+
+function demo(root){
   const initial=dispatch('init',{root,user:'demo'})
   let {head}=dispatch('create',{branch,head:initial.head})
   function save(data){
@@ -26,7 +37,7 @@ function demo(){
   const project=add({type:'project',code:'ROOM',title:'园区会议室预约平台'})
   const ir=add({type:'ir',code:'IR-001',title:'员工能在会前锁定空闲会议室，避免多人抢占'})
   const sr=add({type:'sr',code:'SR-001',parent:ir.code,title:'按会议室和时间段检查预约冲突'})
-  const ar=add({type:'ar',code:'AR-001',parent:sr.code,projectIds:[project.code],title:'提交预约时拦截重叠时段，允许相邻场次',ac:[
+  const ar=add({type:'ar',code:'AR-001',status:'analyzing',parent:sr.code,projectIds:[project.code],title:'提交预约时拦截重叠时段，允许相邻场次',ac:[
     {code:'AC-01',title:'空闲时段提交成功，日历新增一条已确认预约'},
     {code:'AC-02',title:'同一会议室的预约重叠时提示时段冲突，原记录不变'},
     {code:'AC-03',title:'上一场结束时间等于下一场开始时间时允许预约'}
@@ -72,4 +83,4 @@ function demo(){
   console.log(`已选中示例仓库：${root}\n个人分支：${branch}\n${project.title}：${ir.code} → ${sr.code} → ${ar.code}，共 ${cases.length} 条用例，${2} 条问题单示例`)
 }
 
-try { demo() } catch(e) { console.error(e.message);process.exitCode=1 }
+if(basename(process.argv[1]??'')==='demo.mjs') try { console.log(ensureDemo().root) } catch(e) { console.error(e.message);process.exitCode=1 }
