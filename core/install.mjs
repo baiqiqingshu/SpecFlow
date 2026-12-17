@@ -114,6 +114,9 @@ export function skillsStatus({target}={}){
 }
 
 const PRESET=/\/\*SF_PRESET\*\/[\s\S]*?\/\*END\*\//
+// 宿主 get_miniapp 先读 compiled.html，缺失会直接报 "Compiled HTML not found"；这里写入占位文件满足加载前置条件，
+// 宿主打开小应用时仍会按 source/ 重新编译出真正的界面。
+export const COMPILED_PLACEHOLDER='<!DOCTYPE html><html><head><meta charset="utf-8"><title>SpecFlow 桥</title></head><body><p>SpecFlow 桥（由 OpenBitFun 打开时重新编译）</p></body></html>'
 export function buildMiniapp(out,preset){
   const src=miniappSource()
   if(!existsSync(join(src,'meta.json'))) throw Error(`找不到小应用包源：${src}`)
@@ -122,6 +125,7 @@ export function buildMiniapp(out,preset){
   for(const f of ['meta.json','package.json','README.md']) if(existsSync(join(src,f))) cpSync(join(src,f),join(out,f))
   mkdirSync(join(out,'source'),{recursive:true})
   for(const f of readdirSync(join(src,'source'))) cpSync(join(src,'source',f),join(out,'source',f))
+  writeFileSync(join(out,'compiled.html'),COMPILED_PLACEHOLDER)
   if(preset){
     const ui=join(out,'source','ui.js')
     writeFileSync(ui,read(ui).replace(PRESET,()=>`/*SF_PRESET*/${JSON.stringify(preset)}/*END*/`))
@@ -153,7 +157,8 @@ export function bridgeInfo(){
 }
 
 // —— 直接安装/更新到 OpenBitFun：%APPDATA%/openbitfun/data/miniapps/specflow-bridge/ ——
-// 宿主以目录名为应用 id（meta.json 的 id 须一致），打开时若缺 compiled.html 会按 source/ 重新编译。
+// 宿主以目录名为应用 id（meta.json 的 id 须一致），get_miniapp 先读 compiled.html（缺失直接报错），之后按 source/ 重新编译；
+// 因此安装与更新都会写入 compiled.html 占位文件（而不是删除它）。
 // 该目录同时是小应用的数据目录（storage.json、tasks/ 等），更新时只替换 MANAGED 中的条目，其余原样保留。
 const HOST_ID='specflow-bridge'
 const SYNC_FILE='.specflow-sync.json'
@@ -209,6 +214,7 @@ export function installMiniappToHost({check=false}={}){
     try {
       mkdirSync(join(stage,'source'))
       for(const [p,b] of source){ mkdirSync(dirname(join(stage,'source',p)),{recursive:true}); writeFileSync(join(stage,'source',p),b) }
+      writeFileSync(join(stage,'compiled.html'),COMPILED_PLACEHOLDER)
       writeFileSync(join(stage,'package.json'),pkgJson)
       if(!existsSync(join(dest,'storage.json'))) writeFileSync(join(stage,'storage.json'),'{}')
       writeFileSync(join(stage,SYNC_FILE),JSON.stringify({hash,syncedAt:now},null,2)+'\n')

@@ -11,7 +11,7 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("SpecFlow 研发工作台")]
 [assembly: AssemblyProduct("SpecFlow")]
-[assembly: AssemblyVersion("0.7.0.0")]
+[assembly: AssemblyVersion("0.7.1.0")]
 
 static class Program
 {
@@ -96,15 +96,15 @@ static class Program
         if (!string.IsNullOrEmpty(custom) && File.Exists(custom)) git = custom;
         if (node == null)
         {
-            Say("未检测到 Node.js。\r\n\r\nSpecFlow 需要系统已安装 Node.js 22 或更高版本，并且 node 在 PATH 中。\r\n请从 https://nodejs.org 安装 LTS 版本（或向管理员索取内网安装包），安装后重新运行 SpecFlow.exe。", true);
+            Say("未检测到 Node.js。\r\n\r\nSpecFlow 需要系统已安装 Node.js 20 或更高版本，并且 node 在 PATH 中。\r\n请从 https://nodejs.org 安装 LTS 版本（或向管理员索取内网安装包），安装后重新运行 SpecFlow.exe。", true);
             return false;
         }
         try
         {
             Match m = Regex.Match(Run(node, "--version", 10000), "v(\\d+)\\.");
-            if (!m.Success || int.Parse(m.Groups[1].Value) < 22)
+            if (!m.Success || int.Parse(m.Groups[1].Value) < 20)
             {
-                Say("Node.js 版本过低（" + (m.Success ? "v" + m.Groups[1].Value : "未知") + "）。\r\n\r\nSpecFlow 需要 Node.js 22 或更高版本，请升级后重新运行。\r\n检测到的路径：" + node, true);
+                Say("Node.js 版本过低（" + (m.Success ? "v" + m.Groups[1].Value : "未知") + "）。\r\n\r\nSpecFlow 需要 Node.js 20 或更高版本，请升级后重新运行。\r\n检测到的路径：" + node, true);
                 return false;
             }
         }
@@ -245,7 +245,7 @@ static class Program
     static int Doctor()
     {
         string node = FindNode();
-        if (node == null) { Say("未检测到 Node.js 22+，无法运行自检。请先安装后重试。", true); return 1; }
+        if (node == null) { Say("未检测到 Node.js 20+，无法运行自检。请先安装后重试。", true); return 1; }
         string cli = Path.Combine(Home, "app", "cli.mjs");
         if (!File.Exists(cli)) cli = Path.Combine(Home, "cli.mjs");
         string text = Run(node, "\"" + cli + "\" doctor", 60000);

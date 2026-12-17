@@ -62,7 +62,7 @@ for (const doc of ['安装与使用.md', 'contract.md']) {
 
 writeFileSync(join(stage, 'README.txt'), `SpecFlow ${version} 快速开始（Windows x64）\r
 \r
-1. 前置条件：系统已安装 Node.js 22 或更高版本和 Git，并且 node、git 在 PATH 中。\r
+1. 前置条件：系统已安装 Node.js 20 或更高版本和 Git，并且 node、git 在 PATH 中。\r
    发布包不内置 node 与 git，使用系统 git，复用你本机 ~/.ssh 与 Git 登录状态。\r
 2. 完整解压本压缩包到可写的本地目录（路径可含中文和空格）。\r
 3. 双击 SpecFlow.exe：自动启动本机服务并打开独立应用窗口。\r

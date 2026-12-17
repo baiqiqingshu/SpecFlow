@@ -490,7 +490,7 @@ export function buildCommand(w, key, s, context) {
   const inputs = [].concat(w.inputs || []).join('、')
   const skill = /\/app$/.test(root) ? `${root.slice(0,-4)}/skills/sf/SKILL.md` : `${root}/.agents/skills/sf/SKILL.md`
   const lines = [`/sf ${w.id} ${key}`,`读取 Skill：优先使用已安装的 sf 技能，未安装则读取 ${skill}`,
-    `执行 CLI 前，请在应用目录（${s.appRoot}）打开终端，使用系统已安装的 Node 22+ 与 Git。`,
+    `执行 CLI 前，请在应用目录（${s.appRoot}）打开终端，使用系统已安装的 Node 20+ 与 Git。`,
     '在同一终端执行 CLI：node ./cli.mjs list',
     `规格仓：${s.root} · 分支：${s.branch}`,`输入：${inputs||'无'}；产出：${w.output||'无'}`,
     `已有项目、AR 或问题单请运行 node ./cli.mjs context '${key.replaceAll("'","''")}'`]

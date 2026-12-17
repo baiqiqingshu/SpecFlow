@@ -10,6 +10,7 @@
     <header class="sf-top">
       <div class="sf-title"><b>SpecFlow 桥</b><span id="conn" class="sf-pill">未连接</span><span id="transport" class="sf-pill sf-dim"></span></div>
       <div class="sf-actions">
+        <button id="newSession" type="button">新建会话</button>
         <button id="pull" type="button">重新拉取</button>
         <button id="pause" type="button">暂停接收</button>
         <button id="cfgBtn" type="button">连接设置</button>
@@ -18,7 +19,7 @@
     <section id="cfg" class="sf-card" hidden>
       <label>SpecFlow 地址<input id="base" placeholder="http://127.0.0.1:42731" spellcheck="false"></label>
       <label>桥接令牌（SpecFlow「OpenBitFun 集成」页复制）<input id="token" type="password" placeholder="token" spellcheck="false"></label>
-      <p class="sf-dim">任务以“助理会话”执行：工作区为小应用数据目录，提示词中注明项目目录，Agent 用绝对路径读写项目文件。想让任务出现在主会话（小舟/项目会话）请改用 SpecFlow 的“主会话领取”。</p>
+      <p class="sf-dim">任务以“助手会话”执行：小应用直接启动助手 Agent 会话并在右下角气泡中打开，提示词中注明项目目录，Agent 用绝对路径读写项目文件。想让任务出现在主会话（小舟/项目会话）请改用 SpecFlow 的“主会话领取”。</p>
       <label class="sf-check"><input id="autoFocus" type="checkbox"> 收到任务后自动在气泡中打开会话</label>
       <div class="sf-row"><button id="save" type="button" class="sf-primary">保存并连接</button><button id="ping" type="button">测试连接</button><span id="cfgMsg" class="sf-dim"></span></div>
     </section>
@@ -26,9 +27,9 @@
     <main>
       <h2>任务</h2>
       <ul id="list" class="sf-list"></ul>
-      <p id="empty" class="sf-dim">暂无任务。在 SpecFlow 桌面端点击“执行”并选择“改用小应用后台会话”后，任务会出现在这里并自动创建 Agent 会话。点击任务的“打开会话”可在右下角会话气泡中观察执行过程，并随时输入补充指令介入。</p>
+      <p id="empty" class="sf-dim">暂无任务。在 SpecFlow 桌面端点击“执行”并选择“改用小应用后台会话”后，任务会出现在这里并自动创建并启动 Agent 会话。点击任务的“打开会话”可在右下角会话气泡中观察执行过程，并随时输入补充指令介入。也可以点顶部“新建会话”手动启动一个助手会话。</p>
     </main>
-    <footer class="sf-dim">本应用需保持打开（可切到后台标签）才会接收任务。会话为小应用自有会话，不会出现在主会话列表，请从这里打开。</footer>
+    <footer class="sf-dim">本应用需保持打开（可切到后台标签）才会接收任务。会话不会出现在主会话列表，请从这里“打开会话”进入悬浮气泡。</footer>
   </div>
 </body>
 </html>

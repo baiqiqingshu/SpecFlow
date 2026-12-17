@@ -1,10 +1,10 @@
-# SpecFlow 数据与接口契约（0.7.0）
+# SpecFlow 数据与接口契约（0.7.1）
 
 代码是唯一事实；本文是按现状校对的摘要。
 
 ## 工作区与动作
 
-Node.js 22+ 原生模块，仓内相对路径用 `/`。`core/dispatch.mjs` 同时供本机服务（`POST /api`，`{action,data}`）和 CLI 使用。
+Node.js 20+ 原生模块，仓内相对路径用 `/`。`core/dispatch.mjs` 同时供本机服务（`POST /api`，`{action,data}`）和 CLI 使用。
 
 | action | 说明 |
 | --- | --- |
@@ -91,7 +91,7 @@ issue 是顶层实体（`issues/<code>/issue.json`），界面为扁平列表：
 
 API 只允许本机同源 POST，请求头 `X-SpecFlow: 1`。默认监听 `127.0.0.1:42731`；`SPECFLOW_PORT`（1024–65535）可指定端口，预检、Host、Origin 与启动地址使用同一端口。`SPECFLOW_HOST=0.0.0.0`（局域网模式）必须同时设置 `SPECFLOW_TOKEN`，请求携带 `x-specflow-token`；仅限可信内网。`/bridge/*` 为 OpenBitFun 桥接（token 鉴权、仅回环；令牌用 `X-SpecFlow-Token` 头或 `?token=`）：`GET /bridge/ping`；`GET /bridge/poll?wait=&max=`（仅返回 `target=miniapp` 的待处理任务）；`GET /bridge/claim?id=<可选，支持≥6位前缀>&by=<可选>`（主会话领取，返回最早的 `target=session` 待领取任务或指定 id，置为 running，返回 `{ok,task:{id,title,code,project,workflow,cwd,prompt,...}|null}`，已领取的任务可按 id 重读）；`GET /bridge/list`（session 任务的待领取/进行中摘要，不含 prompt）；`GET|POST /bridge/report {id,state:pending|claimed|running|done|failed,message?,sessionId?}`。CLI：`node cli.mjs tasks list | tasks claim [id] [--by 名称] | tasks report <id> --state running|done|failed --message "…"`（旧 `report <id> <state> [说明]` 仍可用）。session 任务不会被小应用拿走，未领取 24 小时过期，`/sf-install.tgz` 提供技能安装包。
 
-小应用自动安装：服务启动时执行一次 `installMiniappToHost`（源码态另监听 `openbitfun-app/` 变更）。只替换目标目录中的 `source/`、`package.json`、`meta.json`、`compiled.html`、`.specflow-sync.json`，保留 `storage.json`、`tasks/` 等应用数据；内容哈希不变则跳过；OpenBitFun 未安装则跳过。`config.json` 的 `openbitfun.autoSync`（默认 `true`）或 `openbitfun.enabled:false` 关闭；只要设置了 `SPECFLOW_PORT` 环境变量（不论端口是否与配置相同）就不自动同步；`SPECFLOW_OPENBITFUN_AUTOSYNC=1/0` 强制开/关。`SpecFlow.exe` 启动器不设置 `SPECFLOW_PORT`，正常使用不受影响。
+小应用自动安装：服务启动时执行一次 `installMiniappToHost`（源码态另监听 `openbitfun-app/` 变更）。只替换目标目录中的 `source/`、`package.json`、`meta.json`、`compiled.html`、`.specflow-sync.json`，保留 `storage.json`、`tasks/` 等应用数据；`compiled.html` 写入非空占位文件（宿主 `get_miniapp` 先读它再按 `source/` 重新编译，删除会导致 `Compiled HTML not found`）；内容哈希不变则跳过；OpenBitFun 未安装则跳过。`config.json` 的 `openbitfun.autoSync`（默认 `true`）或 `openbitfun.enabled:false` 关闭；只要设置了 `SPECFLOW_PORT` 环境变量（不论端口是否与配置相同）就不自动同步；`SPECFLOW_OPENBITFUN_AUTOSYNC=1/0` 强制开/关。`SpecFlow.exe` 启动器不设置 `SPECFLOW_PORT`，正常使用不受影响。小应用收到 `target=miniapp` 任务或点“新建会话”时直接启动助手 Agent 会话：2.0 用 `app.chat.open` + `app.chat.sendMessage`（助手普通会话）；1.0.13 用 `app.agent.run(prompt,{sessionName,displayText,appDataWorkspace:'assistant'})`（不传 sessionId/workspacePath）新建并启动，再 `app.chat.focusSession(sessionId)` 在悬浮助手气泡中打开；气泡补充指令复用同一会话，独立窗口复用失败时降级新建。
 
 ## 上下文（context）
 

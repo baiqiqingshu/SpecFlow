@@ -11,7 +11,7 @@ export async function build(out = join(root, 'dist', 'app')) {
   rmSync(out, {recursive: true, force: true})
   mkdirSync(join(out, 'web'), {recursive: true})
   const common = {bundle: true, minify: true, charset: 'utf8', legalComments: 'none', logLevel: 'warning'}
-  await bundle({...common, entryPoints: [join(root, 'server.mjs'), join(root, 'cli.mjs')], outdir: out, outExtension: {'.js': '.mjs'}, platform: 'node', format: 'esm', target: 'node22'})
+  await bundle({...common, entryPoints: [join(root, 'server.mjs'), join(root, 'cli.mjs')], outdir: out, outExtension: {'.js': '.mjs'}, platform: 'node', format: 'esm', target: 'node20'})
   await bundle({...common, entryPoints: {app: join(root, 'web', 'main.mjs')}, outdir: join(out, 'web'), platform: 'browser', format: 'esm', target: 'es2022'})
   const html = text(join(root, 'web', 'index.html'))
   const linked = [...html.matchAll(/<link\s+rel="stylesheet"\s+href="([^"]+\.css)"\s*>/g)].map(m => m[1])
