@@ -183,29 +183,38 @@ const filename = path => {
   return Object.hasOwn(names,key) ? names[key] : key
 }
 const textExt = /\.(?:json|md|txt|csv|sql|xml|svg)$/i
-const imgExt = /\.(?:png|jpe?g|gif|webp|bmp)$/i
-const mimes = {png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',gif:'image/gif',webp:'image/webp',bmp:'image/bmp',svg:'image/svg+xml'}
+const rasterMimes = {png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',gif:'image/gif',webp:'image/webp',bmp:'image/bmp',avif:'image/avif',ico:'image/x-icon'}
+const extensionOf = name => /\.([^.]+)$/.exec(name)?.[1].toLowerCase() || ''
+const isRaster = name => Object.hasOwn(rasterMimes,extensionOf(name))
 const fmtSize = n => n > 1048576 ? (n/1048576).toFixed(1)+' MiB' : n > 1024 ? (n/1024).toFixed(1)+' KiB' : n+' B'
 
-export function assetDialog(ctx, path, label) {
+export function assetDialog(ctx, path, label = base(path), opener = document.activeElement, {viewSvg = false} = {}) {
   const {esc} = ctx
   const dialog = document.createElement('dialog')
   dialog.className = 'sd-a-dialog'
   dialog.setAttribute('aria-label',label)
-  dialog.innerHTML = `<header><strong>${icon('file')}${esc(label)}</strong><button type="button" class="sd-icon" data-close aria-label="关闭">✕</button></header><div class="sd-a-body"><div class="sd-empty">加载中…</div></div>`
+  dialog.innerHTML = `<header><strong>${icon('file')}${esc(label)}</strong><button type="button" class="sd-icon" data-close aria-label="关闭">✕</button></header><div class="sd-a-body"><div class="sd-empty" role="status">加载中…</div></div>`
   dialog.onclick = e => { if (e.target === dialog || e.target.closest('[data-close]')) dialog.close() }
-  dialog.onclose = () => dialog.remove()
+  dialog.onclose = () => {
+    dialog.remove()
+    if (opener?.isConnected) opener.focus({preventScroll:true})
+  }
   document.body.append(dialog)
   dialog.showModal()
   const bodyBox = dialog.querySelector('.sd-a-body')
   ctx.api('assetRead',{path}).then(asset => {
-    if (!dialog.isConnected) return
+    if (!dialog.open) return
     const name = base(path)
-    if (!asset.binary) {
+    const ext = extensionOf(name)
+    const svg = viewSvg && ext === 'svg' && !asset.binary
+    if (svg || (asset.binary && Object.hasOwn(rasterMimes,ext))) {
+      bodyBox.innerHTML = `<div class="sd-a-preview"><img alt="${esc(label)}"></div><small>${esc(name)} · ${fmtSize(asset.size)}</small>`
+      const img = bodyBox.querySelector('img')
+      img.onerror = () => { bodyBox.innerHTML = '<div class="sd-empty" role="alert">无法显示图片：文件可能已损坏，或浏览器不支持此格式。</div>' }
+      img.src = svg ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(asset.text)}`
+        : `data:${rasterMimes[ext]};base64,${asset.base64}`
+    } else if (!asset.binary) {
       bodyBox.innerHTML = `<pre>${esc(asset.text)}</pre>`
-    } else if (imgExt.test(name)) {
-      const mime = mimes[name.split('.').pop().toLowerCase()] || 'image/png'
-      bodyBox.innerHTML = `<div class="sd-a-preview"><img alt="${esc(name)}" src="data:${mime};base64,${asset.base64}"></div><small>${esc(name)} · ${fmtSize(asset.size)}</small>`
     } else {
       bodyBox.innerHTML = `<div class="sd-a-file"><p><strong>${esc(name)}</strong></p><p><small>二进制文件 · ${fmtSize(asset.size)}</small></p><button type="button" data-download class="sd-main">${icon('download')}下载</button></div>`
       bodyBox.querySelector('[data-download]').onclick = () => {
@@ -219,16 +228,65 @@ export function assetDialog(ctx, path, label) {
       }
     }
   }).catch(err => {
-    if (dialog.isConnected) bodyBox.innerHTML = `<div class="sd-empty">无法读取资产：${esc(err.message)}</div>`
+    if (dialog.open) bodyBox.innerHTML = `<div class="sd-empty" role="alert">无法读取资产：${esc(err.message)}</div>`
   })
   return dialog
 }
+
+export const imagePreview = ctx => (path,label,opener) => assetDialog(ctx,path,label || base(path),opener,{viewSvg:true})
 
 /* ───────── 静态资源：数据、引用文本与右侧栏「静态资源」页签 ───────── */
 const OWNER_TYPES = ['project','ar','issue']
 const ownerRank = {project:0, ar:1, issue:2}
 const ownerLabel = {project:'项目', ar:'AR', issue:'问题单'}
 const assetsBaseOf = o => o.type === 'project' ? dir(o.path)+'spec/assets/' : dir(o.path)+'assets/'
+
+export const IMAGE_PENDING = '图片正在上传，请稍候再试。'
+const imageLimit = 8 * 1024 * 1024
+const rasterTypes = new Map(Object.entries(rasterMimes).map(([ext,mime]) => [mime,ext === 'jpeg' ? 'jpg' : ext]))
+rasterTypes.set('image/vnd.microsoft.icon','ico')
+rasterTypes.set('image/x-ms-bmp','bmp')
+const toBase64 = bytes => {
+  let bin = ''
+  for (let i = 0; i < bytes.length; i += 8192) bin += String.fromCharCode(...bytes.subarray(i,i+8192))
+  return btoa(bin)
+}
+
+// The editor uses assetRef to pick an owner-relative or repository-relative reference.
+export function pasteImageFor(ctx, owner, {globalTemplate = false, beforeWrite, onSaved} = {}) {
+  return async file => {
+    beforeWrite?.()
+    if (!ctx.s.writable) throw Error('当前分支只读，无法粘贴图片。')
+    if (globalTemplate) throw Error('全局模板没有所属项目，请在项目模板或所属文档中粘贴图片。')
+    if (!owner?.path || !OWNER_TYPES.includes(owner.type)) throw Error('该文档没有可保存图片的资源目录。')
+    if (!file?.size) throw Error('剪贴板图片为空，请重新复制后再试。')
+    if (file.size > imageLimit) throw Error('图片超过 8 MiB，请缩小后再粘贴。')
+    const type = (file.type || '').split(';',1)[0].trim().toLowerCase()
+    const mimeExt = rasterTypes.get(type)
+    const namedExt = extensionOf(file.name || '')
+    const namedMime = Object.hasOwn(rasterMimes,namedExt) && rasterMimes[namedExt]
+    // Clipboard files can be unnamed or lack a MIME type. Do not accept contradictory metadata.
+    if ((!mimeExt && type && type !== 'application/octet-stream') ||
+        (namedExt && !namedMime) || (!namedMime && !mimeExt)) {
+      throw Error('仅支持 PNG、JPEG、GIF、WebP、BMP、AVIF 或 ICO 图片。')
+    }
+    if (namedMime && mimeExt && namedMime !== rasterMimes[mimeExt]) throw Error('图片格式与扩展名不一致，请重新复制图片。')
+    let bytes
+    try { bytes = new Uint8Array(await file.arrayBuffer()) }
+    catch { throw Error('无法读取剪贴板图片，请重新复制后再试。') }
+    if (!bytes.length) throw Error('剪贴板图片为空，请重新复制后再试。')
+    if (bytes.length > imageLimit) throw Error('图片超过 8 MiB，请缩小后再粘贴。')
+    // getRandomValues is available even on non-secure local origins (unlike randomUUID).
+    const id = Array.from(globalThis.crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2,'0')).join('')
+    const name = `image-${Date.now().toString(36)}-${id}.${namedExt || mimeExt}`
+    const rel = `img/${name}`
+    const path = assetsBaseOf(owner)+rel
+    await ctx.mutate({op:'asset',action:'write',path,base64:toBase64(bytes)})
+    // A resource-list refresh must never prevent insertion of the saved reference.
+    try { Promise.resolve(onSaved?.()).catch(() => {}) } catch {}
+    return {asset:{path,rel,name}}
+  }
+}
 
 // assetsAll 不可用时降级为逐个所有者 assetsList
 async function fetchGroups(ctx, projectCode) {
@@ -249,7 +307,7 @@ const flatAssets = groups => groups.flatMap(g => g.assets.filter(a => a.name !==
 const fallbackRef = (a, docPath) => docPath && a.path.startsWith(dir(docPath)+'assets/') ? 'assets/'+encodeURI(a.rel) : encodeURI(a.path)
 function refText(a, docPath) {
   const ref = !docPath ? encodeURI(a.path) : typeof ed.assetRef === 'function' ? ed.assetRef(a,docPath) : fallbackRef(a,docPath)
-  return `${imgExt.test(a.name) ? '!' : ''}[${a.name}](${ref})`
+  return `${isRaster(a.name) ? '!' : ''}[${a.name}](${ref})`
 }
 
 // 小弹框：从下拉里选择一项（用于移动资源），Esc 取消
@@ -298,7 +356,7 @@ function mountAssets(ctx, host, {project, current, getDocPath, onData, lazy = fa
     const dirList = [...dirs].sort()
     const openKey = sub => `asset:${g.owner.code}:${sub}`
     const out = []
-    const fileRow = (a,depth) => `<div class="sd-a-row" style="--depth:${depth}"><button type="button" class="sd-item" data-afile="${esc(a.rel)}" title="预览 ${esc(a.rel)} · ${fmtSize(a.size)}">${imgExt.test(a.name) ? icon('image') : icon('file')}<span>${esc(a.name)}<small>${fmtSize(a.size)}</small></span></button>
+    const fileRow = (a,depth) => `<div class="sd-a-row" style="--depth:${depth}"><button type="button" class="sd-item" data-afile="${esc(a.rel)}" title="预览 ${esc(a.rel)} · ${fmtSize(a.size)}">${isRaster(a.name) ? icon('image') : icon('file')}<span>${esc(a.name)}<small>${fmtSize(a.size)}</small></span></button>
       <span class="sd-a-tools"><button type="button" class="sd-icon sd-ref" data-aref="${esc(a.rel)}" title="复制引用" aria-label="复制 ${esc(a.name)} 的引用">${icon('copy')}</button>
       <button type="button" class="sd-icon" data-arename="${esc(a.rel)}" title="重命名" aria-label="重命名 ${esc(a.name)}" ${dis}>${icon('edit')}</button>
       <button type="button" class="sd-icon" data-amove="${esc(a.rel)}" title="移动到" aria-label="移动 ${esc(a.name)}" ${dis}>${icon('move')}</button>
@@ -359,9 +417,7 @@ function mountAssets(ctx, host, {project, current, getDocPath, onData, lazy = fa
         if (textExt.test(f.name)) await mutate({action:'write',path:target,text:await f.text()})
         else {
           const buf = new Uint8Array(await f.arrayBuffer())
-          let bin = ''
-          for (let i = 0; i < buf.length; i += 8192) bin += String.fromCharCode(...buf.subarray(i,i+8192))
-          await mutate({action:'write',path:target,base64:btoa(bin)})
+          await mutate({action:'write',path:target,base64:toBase64(buf)})
         }
         ctx.toast(`已上传 ${f.name}`)
       } catch (err) { ctx.toast(`${f.name}：${err.message}`) }
@@ -388,7 +444,7 @@ function mountAssets(ctx, host, {project, current, getDocPath, onData, lazy = fa
         folds.set(key,!(folds.get(key) !== false))
         return paint()
       }
-      if (btn.dataset.afile) return assetDialog(ctx,g.base+rel,rel)
+      if (btn.dataset.afile) return assetDialog(ctx,g.base+rel,rel,btn)
       if (btn.dataset.aref) {
         const a = g.assets.find(x => x.rel === rel)
         if (!a) return
@@ -679,7 +735,7 @@ export function mountDocCards(host, ctx, item) {
 }
 
 /* ───────── 单篇文档：查看 / 编辑 / 自动保存 ───────── */
-function docPanel(panel, ctx, path, {back = false, onSaved, onDeleted} = {}) {
+function docPanel(panel, ctx, path, {back = false, onSaved, onDeleted, onAssetSaved} = {}) {
   const {s, esc} = ctx
   setKinds(s)
   const files = s.files || {}
@@ -702,6 +758,14 @@ function docPanel(panel, ctx, path, {back = false, onSaved, onDeleted} = {}) {
   const actions = panel.querySelector('.sd-actions'), location = panel.querySelector('.sd-path'), content = panel.lastElementChild
   let draft, saving = null, dirty = false, discard = false, timer, shown = initial, lastText = initial
   let settling = null, deciding = false, applying = false, deleting = false
+  const onPreviewImage = imagePreview(ctx)
+  const onPasteImage = pasteImageFor(ctx,owner,{
+    globalTemplate:path.startsWith(globalTemplates),
+    beforeWrite() {
+      if (settling || deciding || applying || discard) throw Error('请先完成当前文档操作，再粘贴图片。')
+    },
+    onSaved:onAssetSaved
+  })
   function view() {
     draft = null
     dirty = discard = false
@@ -711,7 +775,7 @@ function docPanel(panel, ctx, path, {back = false, onSaved, onDeleted} = {}) {
       (writable ? tool('edit',created ? '编辑' : '创建','edit','sd-main') : `<small>${!managed ? '非受管文档 · 只读' : s.writable ? '无文档头 · 不可编辑' : '只读'}</small>`)
     const hint = !created && tpl ? `模板预览 · ${tpl}` : tplDoc ? '项目模板优先于全局同名模板' : ''
     content.innerHTML = `${hint ? `<div class="sd-hint">${esc(hint)}</div>` : ''}<article class="sd-md"></article>`
-    if (shown) markdown(content.lastElementChild,shown,esc,false,{docPath:path,api:ctx.api})
+    if (shown) markdown(content.lastElementChild,shown,esc,false,{docPath:path,api:ctx.api,onPreviewImage})
     else content.lastElementChild.innerHTML = `<div class="sd-empty">${created ? '正文为空' : writable ? '尚未创建，点击「创建」开始编写。' : '尚未创建'}</div>`
   }
   const stamp = () => new Date().toTimeString().slice(0,8)
@@ -761,6 +825,7 @@ function docPanel(panel, ctx, path, {back = false, onSaved, onDeleted} = {}) {
     })()
   }
   function settleDraft(exitEditor) {
+    if (draft?.imagePending) { ctx.toast(IMAGE_PENDING); return false }
     if (settling) return settling
     const current = draft
     settling = (async () => {
@@ -792,6 +857,10 @@ function docPanel(panel, ctx, path, {back = false, onSaved, onDeleted} = {}) {
     return settling
   }
   function leave({unloading = false} = {}) {
+    if (draft?.imagePending) {
+      if (!unloading) ctx.toast(IMAGE_PENDING)
+      return false
+    }
     if (!draft || discard || (!saving && !dirty && !settling)) return true
     // beforeunload cannot wait for an application dialog.
     if (unloading) return false
@@ -811,7 +880,7 @@ function docPanel(panel, ctx, path, {back = false, onSaved, onDeleted} = {}) {
       {assets: async () => {
         try { return flatAssets(await fetchGroups(ctx,scope)) }
         catch { return [] }
-      }, docPath: path})
+      }, docPath:path, onPasteImage, onPreviewImage})
     setStatus('idle')
     ctx.setGuard(leave)
     focusEditor()
@@ -873,6 +942,10 @@ function docPanel(panel, ctx, path, {back = false, onSaved, onDeleted} = {}) {
     const closer = ev => { if (!menu.contains(ev.target)) { menu.remove(); document.removeEventListener('click',closer) } }
     setTimeout(() => document.addEventListener('click',closer))
   }
+  // A blocked click must not move focus away from the pending insertion point.
+  panel.addEventListener('mousedown',e => {
+    if (draft?.imagePending && e.target.closest('[data-action=done],[data-action=apply],[data-action=back],[data-action=skills]')) e.preventDefault()
+  })
   panel.onclick = async e => {
     const chip = e.target.closest('a.sd-chip')
     if (chip) {
@@ -881,7 +954,7 @@ function docPanel(panel, ctx, path, {back = false, onSaved, onDeleted} = {}) {
       let href = chip.getAttribute('href') || ''
       try { href = decodeURIComponent(href) } catch {}
       const target = ed.resolveAsset(href,path)
-      if (target) assetDialog(ctx,target,target.slice(target.lastIndexOf('/')+1))
+      if (target) assetDialog(ctx,target,base(target),chip)
       return
     }
     const btn = e.target.closest('button')
@@ -903,10 +976,11 @@ function docPanel(panel, ctx, path, {back = false, onSaved, onDeleted} = {}) {
         case 'apply': {
           const current = draft
           if (!current || settling || applying) return
+          if (current.imagePending) return ctx.toast(IMAGE_PENDING)
           applying = true
           try {
             const ok = await confirmDialog({title:'套用模板？',message:`用 ${tpl} 替换当前正文。`,confirmLabel:'替换正文',danger:true})
-            if (ok && panel.isConnected && draft === current && !settling && !discard) current.replace(body(files[tpl]))
+            if (ok && panel.isConnected && draft === current && !current.imagePending && !settling && !discard) current.replace(body(files[tpl]))
           } finally { applying = false }
         }
       }
@@ -914,7 +988,7 @@ function docPanel(panel, ctx, path, {back = false, onSaved, onDeleted} = {}) {
   }
   // 正文任意处双击进入编辑（链接与资源芯片除外）
   content.addEventListener('dblclick',e => {
-    if (draft || e.target.closest('a,button,[contenteditable=true]')) return
+    if (draft || e.target.closest('a,button,.sd-img,[contenteditable=true]')) return
     if (!e.target.closest('.sd-md,.sd-empty')) return
     if (!writable) return ctx.toast(!s.writable ? '当前分支只读，无法编辑' : managed ? '该文档为只读' : '非受管文档，只读')
     window.getSelection()?.removeAllRanges()
@@ -932,7 +1006,7 @@ function docPanel(panel, ctx, path, {back = false, onSaved, onDeleted} = {}) {
   // 导航后 main.mjs 的 go() 会把焦点移到视图容器，所以进入编辑后延后再聚焦一次
   if (pendingEdit === path && writable) { edit(); setTimeout(() => draft && panel.isConnected && !panel.contains(document.activeElement) && focusEditor(),0) }
   pendingEdit = null
-  return {edit, flush, owner}
+  return {edit, flush, owner, done}
 }
 const liveDoc = () => activeDoc?.panel.isConnected ? activeDoc : null
 
@@ -944,12 +1018,12 @@ export function mountDoc(host, ctx, path, opts = {}) {
   const panel = document.createElement('section')
   panel.className = 'sd-panel'
   host.replaceChildren(panel)
-  return docPanel(panel,ctx,path,{back:true, onSaved:opts.onSaved, onDeleted:opts.onDeleted})
+  return docPanel(panel,ctx,path,{...opts,back:true})
 }
 
 /* ───────── 右侧栏：工作流 / 静态资源 ───────── */
 // subject 为当前对象（project / ir / sr / ar / issue，可空 → 取第一个项目），path 为当前文档（可空，用于按文档推荐工作流）
-export function mountSide(host, ctx, subject, path) {
+export function mountSide(host, ctx, subject, path, {beforeStatusChange} = {}) {
   const {s, esc} = ctx
   setKinds(s)
   const items = s.items || []
@@ -1059,6 +1133,7 @@ export function mountSide(host, ctx, subject, path) {
     if (!s.writable) { stateSelect.value = status || ''; return ctx.toast('当前分支只读，无法修改状态') }
     const prev = status
     try {
+      if (beforeStatusChange && !(await beforeStatusChange())) { stateSelect.value = prev || ''; return }
       const doc = liveDoc()
       doc?.flush().catch(() => {})
       const item = ctx.s.items.find(x => x.code === subject.code) || subject
@@ -1077,7 +1152,10 @@ export function mountSide(host, ctx, subject, path) {
       if (stateSelect.isConnected) stateSelect.value = status || ''
     }
   }
-  return {reloadAssets: () => assetsApi.reload(), refreshFlows: () => { if (side.isConnected) side.querySelector('.sd-flows').innerHTML = flowsHtml() }}
+  return {
+    reloadAssets: () => { if (side.isConnected && !off() && !side.querySelector('[data-pane=assets]').hidden) return assetsApi.reload() },
+    refreshFlows: () => { if (side.isConnected) side.querySelector('.sd-flows').innerHTML = flowsHtml() }
+  }
 }
 
 /* ───────── 模板管理页 ───────── */

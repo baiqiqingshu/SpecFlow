@@ -47,15 +47,21 @@
 .sd-md a.sd-chip, .sd-md a.sd-xi { display:inline-flex; align-items:center; gap:4px; vertical-align:-2px; margin:0 1px; padding:1px 8px 1px 5px; border:1px solid var(--line,#e3e8f4); border-radius:99px; background:var(--soft,#eaf1ff); color:var(--deep,#1e40af); font-size:.92em; line-height:1.5; text-decoration:none; white-space:nowrap; cursor:pointer }
 .sd-md a.sd-chip svg, .sd-md a.sd-xi svg { width:13px; height:13px; fill:none; stroke:var(--accent,#2563eb); stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round }
 .sd-md a.sd-chip:hover, .sd-md a.sd-xi:hover { border-color:var(--accent,#2563eb); background:#fff }
-.sd-md .sd-img { display:inline-block; max-width:100%; margin:2px 0; vertical-align:bottom; line-height:0 }
-.sd-md .sd-img img { display:block; max-width:min(100%,560px); max-height:360px; border:1px solid var(--line,#e3e8f4); border-radius:8px; background:#fff; object-fit:contain }
-.sd-md .sd-img img:not([src]) { width:120px; height:64px; background:var(--fog,#f4f6fb) }
+.sd-md .sd-img { display:inline-block; max-width:min(100%,280px); margin:2px 0; border-radius:8px; vertical-align:bottom; line-height:0 }
+.sd-md .sd-img > img {
+  display:block; width:auto; height:auto; max-width:100%; max-height:150px;
+  border:1px solid var(--line,#e3e8f4); border-radius:inherit; background:var(--surface,#fff); object-fit:contain
+}
+.sd-md .sd-img > img:not([src]) { width:80px; height:40px; background:var(--fog,#f4f6fb) }
+.sd-md .sd-img[role=button][tabindex] { cursor:zoom-in }
+.sd-md .sd-img[role=button][tabindex]:hover > img { border-color:var(--accent,#2563eb) }
+.sd-md .sd-img[role=button][tabindex]:focus-visible { outline:2px solid var(--accent,#2563eb); outline-offset:2px }
 .sd-md .sd-img-err { padding:2px 8px; border:1px dashed var(--line,#e3e8f4); border-radius:6px; color:var(--muted,#60708a); font-size:12px; line-height:1.5 }
 
 /* 编辑态覆盖 docs.css 的“锁定块”样式 */
 .sd-ed .sd-md :is(a,span)[contenteditable=false] { cursor:pointer; margin-block:0 }
 .sd-ed .sd-md :is(a,span)[contenteditable=false]:not(:focus-visible) { outline:none }
-.sd-ed .sd-md .sd-img[contenteditable=false] { cursor:default }
+.sd-ed .sd-md .sd-img[contenteditable=false]:not([role=button][tabindex]) { cursor:default }
 .sd-ed .sd-md :is(a,span)[contenteditable=false]::selection,
 .sd-ed .sd-md .sd-img img::selection { background:#9fc0ff }
 .sd-ed > :is(article.sd-md[contenteditable=true],textarea.sd-source) { caret-color:var(--ink,#1e293b) }

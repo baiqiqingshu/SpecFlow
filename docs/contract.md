@@ -72,6 +72,7 @@ issue 是顶层实体（`issues/<code>/issue.json`），界面为扁平列表：
 - 位置：项目 `projects/<code>/spec/assets/`、AR `requirements/<IR>/<SR>/<AR>/assets/`、问题单 `issues/<code>/assets/`。文本直存、二进制 base64，单文件 8 MiB。
 - `assetsAll({project?})` → `{groups:[{owner:{code,type,title}, base, assets:[{path,rel,name,size,binary}]}]}`。`type` ∈ project / ar / issue；`base` 为该所有者资源目录（以 `/` 结尾，`path = base + rel`）。传 `project` 时只返回该项目、关联该项目的 AR 与问题单（含无资源的所有者）；不传返回全部。
 - 引用写法：同所有者 `assets/<rel>`（相对文档所在目录）；跨所有者用仓库根相对完整路径 `projects/…/assets/<rel>`、`requirements/…/assets/<rel>`、`issues/…/assets/<rel>`。
+- 桌面编辑器粘贴图片使用现有 `asset/write` API，把原始图片存为所属对象的 `assets/img/<生成文件名>`，再插入 Markdown 引用。项目模板使用项目的 `spec/assets/img/`；全局模板没有可写的资源所有者。
 - `rename`：重命名/移动资源时，完整路径引用在全仓受管 md 内改写，`assets/<rel>` 相对引用在所有者目录内改写；原始写法与 `%XX` 编码写法（空格、括号、`%`、`<>"`）都匹配，新路径统一按编码写回。
 
 ## 浏览器

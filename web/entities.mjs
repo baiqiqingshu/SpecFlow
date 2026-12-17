@@ -205,18 +205,19 @@ export function render(el, ctx) {
       `<div class="en-layout"><aside class="en-card en-list"><div class="en-search"><input type="search" aria-label="搜索${treeName}" placeholder="搜索编号、标题、文档标题与正文" value="${h(query)}">${isProject ? '' : '<button data-action="fold" title="全部折叠" aria-label="全部折叠">' + icon('M5 3l7 6 7-6M5 21l7-6 7 6') + '</button>'}</div>${isProject ? '' : `<div class="en-controls"><select aria-label="按状态筛选" data-control="filter"><option value="">全部状态</option>${[...states.entries()].map(([id, text]) => `<option value="${id}" ${id === filterStatus ? 'selected' : ''}>${text}</option>`).join('')}</select><select aria-label="排序方式" data-control="sort">${[['updated-desc', '更新时间↓'], ['updated-asc', '更新时间↑'], ['created-desc', '创建时间↓'], ['created-asc', '创建时间↑'], ['status', '状态']].map(([id, text]) => `<option value="${id}" ${id === sortMode ? 'selected' : ''}>${text}</option>`).join('')}</select></div>`}<nav aria-label="${treeName}">${tree(query)}</nav></aside><div class="en-stack en-main"></div><div class="en-side"></div></div>`)
   const nav = root.querySelector('.en-list nav')
   const main = root.querySelector('.en-main')
+  let doc, sideApi
   if (main) {
     if (ctx.path) {
       const host = document.createElement('div')
       main.classList.add('en-docmode')
       main.append(host)
-      docs.mountDoc(host, ctx, ctx.path)
+      doc = docs.mountDoc(host, ctx, ctx.path, { onAssetSaved: () => sideApi?.reloadAssets() })
     } else {
       main.innerHTML = detail(selected)
       const cards = main.querySelector('[data-doccards]')
       if (cards && selected) docs.mountDocCards(cards, ctx, selected)
     }
-    docs.mountSide(root.querySelector('.en-side'), ctx, docOwner || selected, ctx.path)
+    sideApi = docs.mountSide(root.querySelector('.en-side'), ctx, docOwner || selected, ctx.path)
   }
   if (nav) {
     nav.scrollTop = scrolls[page] || 0
@@ -335,7 +336,7 @@ export function render(el, ctx) {
       return { op: 'upsert', item: value }
     })
   }
-  root.onclick = event => {
+  root.onclick = async event => {
     const btn = event.target.closest('button[data-action]')
     // 文档面板、右侧栏、文档卡片（.sf-docs）自行处理点击；按钮已被内层处理器移出 DOM（如文档「编辑」重绘工具栏）时同样跳过
     if (!btn || btn.disabled || !root.contains(btn) || btn.closest('.sf-docs')) return
@@ -366,6 +367,11 @@ export function render(el, ctx) {
     if (key === 'cases') return ctx.go('cases', code)
     if (key === 'open') return i && ctx.go(docs.pageOf(i), code)
     if (key === 'doc') return ctx.go(page, code, btn.dataset.path)
+    if (doc && (['newdoc', 'edit', 'batch', 'prompt'].includes(key) || key.startsWith('new-'))) {
+      // These dialogs can replace the page or install their own navigation guard.
+      try { if (!(await doc.done()) || !btn.isConnected) return }
+      catch (err) { return ctx.toast(err.message) }
+    }
     if (key === 'newdoc') return i && docs.newDocDialog(ctx, i, btn)
     if (key === 'edit') return editor(i.type, i)
     if (key.startsWith('new-')) return editor(key.slice(4), null, i)

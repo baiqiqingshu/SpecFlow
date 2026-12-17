@@ -86,6 +86,7 @@ const expanded = new Set()
 export function render(el, ctx) {
   const { s, esc } = ctx
   const h = value => esc(String(value ?? ''))
+  const onPreviewImage = docs.imagePreview(ctx)
   const root = document.createElement('div')
   root.className = 'issues'
   el.replaceChildren(root)
@@ -343,20 +344,20 @@ export function render(el, ctx) {
   nav.querySelector('.is-row.is-cur')?.scrollIntoView({ block: 'nearest' })
 
   // ---- 文档 / 侧栏挂载 ----
+  let doc, sideApi
   if (selected && mountable) {
     const host = root.querySelector('[data-dochost]')
     if (host) {
-      try { docs.mountDoc(host, ctx, docPath, { onSaved: docSaved }) } catch (err) { host.innerHTML = `<div class="is-empty">文档打开失败：${h(err.message || err)}</div>` }
+      try { doc = docs.mountDoc(host, ctx, docPath, { onSaved: docSaved, onAssetSaved: reloadPastedAssets }) } catch (err) { host.innerHTML = `<div class="is-empty">文档打开失败：${h(err.message || err)}</div>` }
     } else {
       const art = root.querySelector('[data-fallback-doc]')
-      if (art) ed.markdown(art, bodyOf(F()[docPath]), esc, false, { docPath, api: ctx.api })
+      if (art) ed.markdown(art, bodyOf(F()[docPath]), esc, false, { docPath, api: ctx.api, onPreviewImage })
     }
   }
   // 右侧栏（工作流 / 静态资源）：收起状态由 docs.mountSide 自行记忆，与需求、项目页共用
   const sideBox = root.querySelector('.is-side')
-  let sideApi = null
   if (sideBox) {
-    try { sideApi = docs.mountSide(sideBox, ctx, selected, docPath || '') } catch (err) { sideBox.innerHTML = `<div class="is-empty">侧栏加载失败：${h(err.message || err)}</div>` }
+    try { sideApi = docs.mountSide(sideBox, ctx, selected, docPath || '', { beforeStatusChange: stopEdit }) } catch (err) { sideBox.innerHTML = `<div class="is-empty">侧栏加载失败：${h(err.message || err)}</div>` }
   }
   function toggleDocs(code, open) {
     const box = nav.querySelector(`.is-item[data-item="${CSS.escape(code)}"]`)
@@ -528,7 +529,7 @@ export function render(el, ctx) {
       const article = document.createElement('article')
       article.className = 'sd-md'
       box.append(article)
-      ed.markdown(article, bodyOf(F()[path]), esc, false, { docPath: path, api: ctx.api })
+      ed.markdown(article, bodyOf(F()[path]), esc, false, { docPath: path, api: ctx.api, onPreviewImage })
     }
   }
   const paintOthers = () => {
@@ -597,19 +598,25 @@ export function render(el, ctx) {
       } finally { a.saving = null }
     })()
   }
-  async function settleEdit(a, message) {
-    while (act === a && !a.discard && (a.saving || a.dirty)) {
-      if (await flush()) continue
-      if (act !== a) return true
-      a.discarding ||= confirmDialog({ title:'放弃未保存的文档修改？', message, confirmLabel:'放弃修改', cancelLabel:'继续编辑', danger:true })
-        .then(ok => (a.discard = ok))
-        .finally(() => { a.discarding = null })
-      if (!(await a.discarding)) return false
-    }
-    return true
+  function settleEdit(a, message) {
+    return a.settling ||= (async () => {
+      while (act === a && !a.discard && (a.saving || a.dirty)) {
+        if (await flush()) continue
+        if (act !== a) return true
+        a.discarding ||= confirmDialog({ title:'放弃未保存的文档修改？', message, confirmLabel:'放弃修改', cancelLabel:'继续编辑', danger:true })
+          .then(ok => (a.discard = ok))
+          .finally(() => { a.discarding = null })
+        if (!(await a.discarding)) return false
+      }
+      return true
+    })().finally(() => { a.settling = null })
   }
   function leave({unloading = false} = {}) {
     const a = act
+    if (a?.draft?.imagePending) {
+      if (!unloading) ctx.toast(docs.IMAGE_PENDING)
+      return false
+    }
     if (!a || a.discard || (!a.saving && !a.dirty)) return true
     if (unloading) return false
     return settleEdit(a, '自动保存失败。放弃后将离开当前页面。')
@@ -618,6 +625,7 @@ export function render(el, ctx) {
   async function stopEdit() {
     const a = act
     if (!a) return true
+    if (a.draft?.imagePending) { ctx.toast(docs.IMAGE_PENDING); return false }
     if (!(await settleEdit(a, '保存失败。放弃后将退出编辑。'))) return false
     clearTimeout(a.timer)
     if (act !== a) return true
@@ -626,6 +634,7 @@ export function render(el, ctx) {
     if (root.isConnected) { paintSec(a.key); updateProgress(); paintOthers() }
     return true
   }
+  const finishOpenEditor = () => doc ? doc.done() : stopEdit()
   async function startEdit(key) {
     const k = kindOf(key)
     if (!k || starting || act?.key === key) return
@@ -640,13 +649,19 @@ export function render(el, ctx) {
       paintSec(key)
       paintDocs(selected.code)
       const host = secs.get(key).lastElementChild
+      const onPasteImage = docs.pasteImageFor(ctx, selected, {
+        beforeWrite() {
+          if (act !== a || a.settling || a.discard) throw Error('请先完成当前文档操作，再粘贴图片。')
+        },
+        onSaved: reloadPastedAssets
+      })
       a.draft = ed.editor(host, a.lastText, ctx, () => {
         if (act !== a) return
         a.discard = false
         a.dirty = true
         setSt('dirty')
         schedule()
-      }, { assets: assetList, docPath: path })
+      }, { assets: assetList, docPath: path, onPasteImage, onPreviewImage })
       setSt('idle')
       ctx.setGuard(leave)
       host.scrollIntoView({ block: 'nearest' })
@@ -656,14 +671,13 @@ export function render(el, ctx) {
       paintSec(key)
     } finally { starting = false }
   }
-  function previewAsset(href, label) {
-    const docPathNow = kindPath(selected, kinds[0]?.key || 'phenomenon')
-    const where = act?.path || docPathNow
+  function previewAsset(href, label, opener) {
+    const where = kindPath(selected, opener.closest('.is-sec')?.dataset.key || 'phenomenon')
     let full = href
     try { full = decodeURIComponent(href) } catch { /* 保留原样 */ }
     const path = (ed.resolveAsset || fallbackResolve)(full, where) ?? fallbackResolve(full, where)
     if (!path) return ctx.toast('无法解析资源路径')
-    if (typeof docs.assetDialog === 'function') docs.assetDialog(ctx, path, label || path.split('/').pop())
+    if (typeof docs.assetDialog === 'function') docs.assetDialog(ctx, path, label || path.split('/').pop(), opener)
     else ctx.toast(`资源：${path}`)
   }
   if (selected && secBox) {
@@ -677,11 +691,14 @@ export function render(el, ctx) {
         setTimeout(() => sec.classList.remove('is-focus'), 1600)
       }
     }
+    secBox.addEventListener('mousedown', e => {
+      if (act?.draft?.imagePending && e.target.closest('[data-sec=done],[data-sec=edit],[data-sec=open]')) e.preventDefault()
+    })
     secBox.addEventListener('click', async e => {
       const chipEl = e.target.closest('a.sd-chip')
       if (chipEl) {
         e.preventDefault()
-        if (!act || !chipEl.closest('[contenteditable=true]')) previewAsset(chipEl.getAttribute('href') || '', chipEl.textContent.trim())
+        if (!act || !chipEl.closest('[contenteditable=true]')) previewAsset(chipEl.getAttribute('href') || '', chipEl.textContent.trim(), chipEl)
         return
       }
       const btn = e.target.closest('button[data-sec]')
@@ -712,6 +729,7 @@ export function render(el, ctx) {
       } catch (err) { ctx.toast(err.message) }
     })
     secBox.addEventListener('dblclick', e => {
+      if (e.target.closest('a,button,.sd-img')) return
       const sec = e.target.closest('.is-sec')
       if (sec && act?.key !== sec.dataset.key && e.target.closest('.is-sbody')) startEdit(sec.dataset.key)
     })
@@ -781,6 +799,11 @@ export function render(el, ctx) {
     const box = root.querySelector(`[data-assets="${CSS.escape(code)}"]`)
     if (box) { box.innerHTML = '<div class="is-empty">正在读取…</div>'; loadAssets(box) }
   }
+  function reloadPastedAssets() {
+    if (!root.isConnected) return
+    if (sideApi) sideApi.reloadAssets()
+    else if (selected) reloadAssets(selected.code)
+  }
   async function uploadFiles(code, fileList) {
     if (!fileList?.length) return
     try {
@@ -801,24 +824,27 @@ export function render(el, ctx) {
     if (!issue || readonly) return
     inline.dataset.st = inline.value
     inline.disabled = true
+    const revert = () => {
+      inline.disabled = false
+      inline.value = issue.status || 'draft'
+      inline.dataset.st = inline.value
+    }
     try {
-      if (!(await stopEdit())) throw Error('请先处理未保存的文档')
+      if (!(await finishOpenEditor())) return revert()
       await ctx.save({ op: 'upsert', item: { ...issue, status: inline.value } })
       ctx.toast(`${issue.code} 状态已改为「${statusName.get(inline.value) || inline.value}」`)
     } catch (error) {
       ctx.toast(error.message)
-      inline.disabled = false
-      inline.value = issue.status || 'draft'
-      inline.dataset.st = inline.value
+      revert()
     }
   })
   root.addEventListener('click', async e => {
     const btn = e.target.closest('button[data-action]')
     if (!btn || btn.disabled || !root.contains(btn) || btn.closest('dialog')) return
     const { action, code } = btn.dataset
-    if (act && ['edit', 'new', 'newdoc'].includes(action) && !(await stopEdit())) return
     const issue = issues.find(i => i.code === code)
     try {
+      if (['edit', 'new', 'newdoc'].includes(action) && !(await finishOpenEditor())) return
       switch (action) {
         case 'open': return ctx.go('issues', code)
         case 'expand': return toggleDocs(code)

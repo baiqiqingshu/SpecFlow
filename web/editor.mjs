@@ -46,6 +46,7 @@ const dirOf = p => { p = p || ''; return p.slice(0,p.lastIndexOf('/')+1) }
 const encRef = s => s.replace(/[\s()%<>"]/g,c => '%'+c.charCodeAt(0).toString(16).toUpperCase().padStart(2,'0'))
 const dec = s => { try { return decodeURIComponent(s) } catch { return s } }
 const isAssetHref = h => typeof h === 'string' && (h.startsWith('assets/') || ASSET_FULL.test(h))
+const assetLabel = name => name.replace(/[\[\]\\`*~|<>]/g,' ').replace(/[\s\p{Cc}\u200b]+/gu,' ').trim()
 
 /** 同所有者返回 assets/<rel>，否则返回仓库根相对完整路径；空格、括号、% 做百分号编码以保证 Markdown 链接可解析 */
 export function assetRef(asset, docPath) {
@@ -55,11 +56,12 @@ export function assetRef(asset, docPath) {
 /** href 须为已解码的引用；返回仓库根相对资源路径，非资源引用返回 null */
 export function resolveAsset(href, docPath) {
   if (typeof href !== 'string') return null
-  if (href.startsWith('assets/')) return dirOf(docPath)+href.slice(7)
+  if (href.startsWith('assets/')) return dirOf(docPath)+href
   return ASSET_FULL.test(href) ? href : null
 }
 
 const imgCache = new Map()
+const loadingImages = new WeakSet()
 function loadImage(api, path) {
   const hit = imgCache.get(path)
   if (hit && Date.now()-hit.t < 60000) return hit.p
@@ -78,10 +80,39 @@ function hydrate(root, o = {}) {
   if (!o.api) return
   for (const box of root.querySelectorAll('.sd-img')) {
     const img = box.querySelector('img')
-    if (!img || img.getAttribute('src')) continue
-    loadImage(o.api,box.dataset.path).then(url => { if (box.isConnected || root.isConnected) img.src = url })
-      .catch(() => { box.classList.add('sd-img-err'); img.remove(); box.append(`${box.dataset.alt || box.dataset.path.split('/').pop()}（无法预览）`) })
+    if (!img || img.getAttribute('src') || loadingImages.has(img)) continue
+    loadingImages.add(img)
+    const current = () => root.contains(box) && img.parentElement === box
+    loadImage(o.api,box.dataset.path).then(url => { if (current()) img.src = url })
+      .catch(() => {
+        if (!current()) return
+        box.classList.add('sd-img-err')
+        img.remove()
+        box.append(`${box.dataset.alt || box.dataset.path.split('/').pop()}（无法预览）`)
+      }).finally(() => loadingImages.delete(img))
   }
+}
+
+const imagePreviews = new WeakMap()
+function bindImagePreview(root, preview) {
+  if (!imagePreviews.has(root)) {
+    const activate = e => {
+      const box = e.target.closest?.('.sd-img')
+      if (!box || !root.contains(box)) return
+      const keyboard = e.type === 'keydown'
+      if (keyboard && (e.target !== box || box.getAttribute('role') !== 'button' ||
+        e.isComposing || e.ctrlKey || e.metaKey || e.altKey || !['Enter',' '].includes(e.key))) return
+      e.preventDefault()
+      e.stopPropagation()
+      if (!e.repeat && typeof imagePreviews.get(root) === 'function') {
+        const path = box.dataset.path
+        imagePreviews.get(root)(path,box.dataset.alt.trim() || path.split('/').pop(),box)
+      }
+    }
+    root.addEventListener('dblclick',activate)
+    root.addEventListener('keydown',activate)
+  }
+  imagePreviews.set(root,preview)
 }
 
 /* ───────────── 行内渲染（Markdown → HTML） ───────────── */
@@ -93,7 +124,11 @@ function linkHtml(bang, label, url, esc, o) {
   if (isAssetHref(url) || isAssetHref(full)) {
     const path = resolveAsset(full,o.docPath)
     const name = label || full.split('/').pop()
-    if (bang && o.api && path && IMG.test(path)) return `<span class="sd-img" data-ref="${href}" data-path="${esc(path)}" data-alt="${esc(label)}"${ce}><img alt="${esc(label)}"></span>`
+    if (bang && o.api && path && IMG.test(path)) {
+      const action = typeof o.onPreviewImage === 'function'
+        ? ` role="button" tabindex="0" aria-haspopup="dialog" aria-label="预览图片：${esc(label.trim() || path.split('/').pop())}"` : ''
+      return `<span class="sd-img" data-ref="${href}" data-path="${esc(path)}" data-alt="${esc(label)}"${ce}${action}><img alt="${esc(label)}"></span>`
+    }
     return `<a href="${href}" class="sd-chip" ${data} title="静态资产"${ce}>${icon(bang ? 'image' : 'file')}${esc(name)}</a>`
   }
   if (/^(https?:\/\/|mailto:)/i.test(url)) {
@@ -357,11 +392,12 @@ function serialize(area, nl) {
   return segs.map((s,i) => s.t+(i < segs.length-1 ? (s.e || nl) : '')).join('')
 }
 
-/** 只读渲染；editing=true 时返回 {read}（兼容旧用法）。opts: {docPath, api} 用于图片预览与资源识别 */
+/** 只读渲染；editing=true 时返回 {read}（兼容旧用法）。opts: {docPath, api, onPreviewImage} 用于图片预览与资源识别 */
 export function markdown(area, text, esc, editing = false, opts = {}) {
   const o = {...opts, editing}
   const {nodes, nl} = parse(text,esc,editing,o)
   area.replaceChildren(...nodes)
+  bindImagePreview(area,o.onPreviewImage)
   hydrate(area,o)
   if (!editing) return
   finalize(area)
@@ -479,11 +515,34 @@ const TEXT_MIME = /^(?:text\/.+|application\/(?:[\w.+-]+\+(?:json|xml)|(?:x-)?(?
 const TEXT_EXT = /\.(?:md|markdown|mdown|mkd|txt|text|log|csv|tsv|json|jsonl|ndjson|ya?ml|toml|xml|html?|css|scss|[cm]?[jt]s|[jt]sx|py|rb|go|rs|java|c|h|cpp|hpp|sh|bash|zsh|ps1|bat|cmd|ini|conf|cfg|env|properties|sql|rst|adoc)$/i
 const MAX_DROP_BYTES = 2*1024*1024, MAX_DROP_LINES = 20000
 const fileType = file => file.type.split(';',1)[0].trim().toLowerCase()
+const isImageFile = (file, type = fileType(file)) => type.startsWith('image/') ||
+  ((!type || type === 'application/octet-stream') && IMG.test(file.name))
 const isTextFile = (file, type) => TEXT_MIME.test(type) ||
   (type === 'application/vnd.ms-excel' && /\.csv$/i.test(file.name)) ||
   ((!type || type === 'application/octet-stream' || type === 'application/x-empty') && TEXT_EXT.test(file.name))
 const hasDragFiles = dt => !!(dt?.files?.length || Array.from(dt?.types || []).includes('Files') ||
   Array.from(dt?.items || []).some(item => item.kind === 'file'))
+
+function clipboardImage(dt) {
+  let image = false
+  const usable = file => {
+    if (!(file instanceof File) || !isImageFile(file)) return false
+    image = true
+    return file.size > 0
+  }
+  for (const file of Array.from(dt?.files || [])) if (usable(file)) return {file}
+  for (const item of Array.from(dt?.items || [])) {
+    if (item.kind !== 'file') continue
+    const type = (item.type || '').toLowerCase()
+    if (type.startsWith('image/')) image = true
+    else if (type && type !== 'application/octet-stream') continue
+    let file
+    // Clipboard file handles must be read during the event, and can be unavailable.
+    try { file = item.getAsFile?.() } catch { continue }
+    if (usable(file)) return {file}
+  }
+  return {image}
+}
 
 async function readDropText(file) {
   // 限制待渲染的正文体积，避免一次导入大量 DOM 块。
@@ -509,7 +568,7 @@ async function readDropText(file) {
 
 export function editor(host, initial, ctx, onChange, options = {}) {
   const {esc, toast} = ctx
-  const o = {editing:true, docPath:options.docPath, api:ctx.api}
+  const o = {editing:true, docPath:options.docPath, api:ctx.api, onPreviewImage:options.onPreviewImage}
   host.classList.add('sd-ed')
   host.innerHTML = `<div class="sd-format" role="group" aria-label="文本格式">${formats.map(f => {
       if (f === '|') return '<i class="sd-sep" aria-hidden="true"></i>'
@@ -1417,7 +1476,7 @@ export function editor(host, initial, ctx, onChange, options = {}) {
     closeAt()
     if (!p) return
     const ref = assetRef(asset,options.docPath)
-    const md = `${IMG.test(asset.name) ? '!' : ''}[${asset.name.replace(/[\[\]]/g,' ')}](${ref})`
+    const md = `${IMG.test(asset.name) ? '!' : ''}[${assetLabel(asset.name)}](${ref})`
     if (p.mode === 'raw') {
       source.focus()
       source.setRangeText(md,p.start,source.selectionEnd,'end')
@@ -1438,7 +1497,8 @@ export function editor(host, initial, ctx, onChange, options = {}) {
   const isCurrentSurface = surface => host.isConnected && surface.parentElement === host && !surface.closest('[hidden],[inert]') &&
     (surface === area ? area.isContentEditable : !source.readOnly && !source.disabled)
   const clearFileDrag = () => { area.classList.remove('sd-file-over'); source.classList.remove('sd-file-over') }
-  let importing = false
+  const imageBusy = '图片正在上传，请稍候再试。'
+  let importing = false, imagePending = false
   async function importTextFile(file, surface) {
     importing = true
     const start = revision
@@ -1493,9 +1553,10 @@ export function editor(host, initial, ctx, onChange, options = {}) {
       const file = files[0]
       if (!file) return toast('未能读取拖入的文件，请拖入单个本地文本文件。')
       if (importing) return toast('正在导入文本文件，请稍候。')
+      if (imagePending) return toast(imageBusy)
       const type = fileType(file)
-      if (type.startsWith('image/') && options.onPasteImage) {
-        if (surface === area) return void pasteFile(file)
+      if (isImageFile(file,type) && options.onPasteImage) {
+        if (surface === area) return void startImage(file,surface)
         return toast('请切换到可视化编辑后拖入图片。')
       }
       if (!isTextFile(file,type)) return toast('不支持此文件类型，请拖入 Markdown、TXT、JSON、CSV 等文本文件。')
@@ -1503,21 +1564,90 @@ export function editor(host, initial, ctx, onChange, options = {}) {
     })
   }
 
-  async function pasteFile(file) {
-    if (!options.onPasteImage) return
+  function imageRange() {
+    const r = rng()
+    if (!r) return null
+    const el = n => n.nodeType === 1 ? n : n.parentElement
+    const allowed = n => {
+      const e = el(n)
+      if (e.closest('pre,code,.sd-raw,a,.sd-xlink,[contenteditable=false]')) return false
+      // These inline atoms must not be inserted directly into list/table structure.
+      return e === area || e.tagName === 'BLOCKQUOTE' ||
+        (leafOf(e) && !e.matches('ul,ol,table,thead,tbody,tfoot,tr,hr'))
+    }
+    return [r.startContainer,r.endContainer,r.commonAncestorContainer].every(allowed) ? r : null
+  }
+
+  const imageSelection = surface => {
+    if (surface === source) return [source.selectionStart,source.selectionEnd,source.selectionDirection,source.value]
+    const s = getSelection()
+    return [s.anchorNode,s.anchorOffset,s.focusNode,s.focusOffset]
+  }
+
+  function startImage(file, surface) {
+    if (!isCurrentSurface(surface)) return false
+    if (imagePending) { toast(imageBusy); return false }
+    if (importing) { toast('正在导入文本文件，请稍候。'); return false }
+    if (typeof options.onPasteImage !== 'function') { toast('该文档不支持直接上传图片。'); return false }
+    if (!file.size) { toast('图片为空，请重新复制或选择图片。'); return false }
+    if (surface === area && !imageRange()) {
+      toast('请将光标移到可插入图片的正文位置，或切换到 Markdown 源码。')
+      return false
+    }
+    const start = revision, active = document.activeElement, selection = imageSelection(surface)
+    pop.hide()
+    slash = atState = null
+    imagePending = true
+    void uploadImage(file,surface,() => revision === start && document.activeElement === active &&
+      imageSelection(surface).every((part,i) => part === selection[i]))
+    return true
+  }
+
+  async function uploadImage(file, surface, samePosition) {
     try {
-      const saved = saveSel()
-      const res = await options.onPasteImage(file)
-      if (!res?.asset || !isCurrentSurface(area)) return
-      area.focus()
-      loadSel(saved)
-      const r = rng()
-      if (!r) return
-      const a = res.asset
-      const name = (a.name || file.name || 'image').replace(/[\[\]]/g,' ')
-      insertHtml(r,inline(`![${name}](${assetRef(a,options.docPath)})`,esc,o))
-      commit()
-    } catch (err) { if (isCurrentSurface(area)) toast(err.message) }
+      const {asset} = await options.onPasteImage(file) ?? {}
+      if (!isCurrentSurface(surface)) return
+      if (typeof asset?.path !== 'string' || !ASSET_FULL.test(asset.path) || !IMG.test(asset.path) || typeof asset.rel !== 'string') {
+        throw Error('未收到有效的图片资源路径，请检查「静态资源」后重试。')
+      }
+      assetCache = null
+      const r = surface === area ? imageRange() : null
+      // The upload is saved independently. Never restore an old selection over newer editing.
+      if (!samePosition() || (surface === area && !r)) {
+        return toast('图片已保存到「静态资源」。插入位置已变化，请用 @ 引用图片。')
+      }
+      const label = assetLabel(file.name || '') || '图片'
+      const ref = assetRef(asset,options.docPath)
+      if (surface === source) {
+        source.setRangeText(`![${label}](${ref})`,source.selectionStart,source.selectionEnd,'end')
+        source.dispatchEvent(new Event('input',{bubbles:true}))
+      } else {
+        insertHtml(r,linkHtml(true,label,ref,esc,o))
+        commit()
+      }
+    } catch (err) {
+      if (isCurrentSurface(surface)) toast(err?.message || '无法上传图片，请重试。')
+    } finally { imagePending = false }
+  }
+
+  function bindPaste(surface) {
+    surface.addEventListener('paste',e => {
+      if (!isCurrentSurface(surface) || e.target.closest?.('[contenteditable=false]')) return
+      const data = e.clipboardData
+      const {file,image} = clipboardImage(data)
+      if (file) {
+        e.preventDefault()
+        startImage(file,surface)
+        return
+      }
+      if (image) toast('无法读取剪贴板中的图片，请重新复制后再试。')
+      const text = data?.getData('text/plain')
+      if (surface === area) {
+        e.preventDefault()
+        if (text) pasteText(text)
+      } else if (image && !text) e.preventDefault()
+      // Preserve the textarea's native plain-text paste and undo.
+    })
   }
   function pasteText(text) {
     text = text.replace(ZW,'')
@@ -1611,7 +1741,7 @@ export function editor(host, initial, ctx, onChange, options = {}) {
     slash = atState = null
     if (raw) source.value = value
     else {
-      model = markdown(area,value,esc,true,{docPath:options.docPath, api:ctx.api})
+      model = markdown(area,value,esc,true,o)
       nl = value.match(endings)?.[0] || '\n'
       normalize()
       hist = []
@@ -1662,6 +1792,7 @@ export function editor(host, initial, ctx, onChange, options = {}) {
     changed()
   }
   area.addEventListener('input',afterInput)
+  area.addEventListener('compositionstart',() => { revision++ })
   area.addEventListener('compositionend',e => {
     setTimeout(() => afterInput({isComposing:false, inputType:'insertText', data:e.data ? e.data.slice(-1) : ''}),0)
   })
@@ -1676,7 +1807,7 @@ export function editor(host, initial, ctx, onChange, options = {}) {
     } else if (/^(insertFromDrop|insertFromPaste|format(?!Bold|Italic|Strike))/.test(t)) e.preventDefault()
   })
   area.addEventListener('keydown',e => {
-    if (e.isComposing || e.keyCode === 229) return
+    if (e.isComposing || e.keyCode === 229 || e.target !== area) return
     const mod = e.ctrlKey || e.metaKey
     const k = e.key.toLowerCase()
     if (mod && !e.altKey) {
@@ -1687,7 +1818,11 @@ export function editor(host, initial, ctx, onChange, options = {}) {
       else if (k === 'k') { e.preventDefault(); askLink() }
       return
     }
-    if (e.key === 'Tab' && !mod && !e.altKey) { if (tab(e.shiftKey)) e.preventDefault() }
+    if (e.key === 'Tab' && !mod && !e.altKey) {
+      const leaf = leafOf(rng()?.startContainer)
+      // Allow focus to reach thumbnails without removing table and list shortcuts.
+      if ((leaf?.matches('li,td,th') || !area.querySelector('.sd-img[tabindex]')) && tab(e.shiftKey)) e.preventDefault()
+    }
     else if (e.key === 'Backspace' && !mod && !e.altKey) { if (backspace(e)) e.preventDefault() }
   })
   // 菜单键盘处理放在捕获阶段，优先于其它处理；Esc 被菜单消费时阻止冒泡（避免 docs 退出编辑）
@@ -1712,16 +1847,12 @@ export function editor(host, initial, ctx, onChange, options = {}) {
   })
   bindFileDrop(area)
   bindFileDrop(source)
-  area.addEventListener('paste',e => {
-    e.preventDefault()
-    const file = [...(e.clipboardData?.files || [])].find(x => x.type.startsWith('image/'))
-    if (file) { pasteFile(file); return }
-    const text = e.clipboardData?.getData('text/plain')
-    if (text) pasteText(text)
-  })
+  bindPaste(area)
+  bindPaste(source)
   area.addEventListener('blur',() => setTimeout(() => { if (!host.contains(document.activeElement)) { pop.hide(); slash = atState = null } },160))
   source.addEventListener('blur',() => setTimeout(() => { if (!source.hidden) closeAt() },160))
   area.addEventListener('cut',() => setTimeout(() => commit(),0))
+  source.addEventListener('compositionstart',() => { revision++ })
   source.oninput = e => { changed(); if (!e.isComposing && !e.inputType?.startsWith('delete')) probeAt() }
   source.addEventListener('compositionend',() => probeAt())
   bar.onmousedown = e => { if (e.target.closest('button')) e.preventDefault() }
@@ -1729,6 +1860,7 @@ export function editor(host, initial, ctx, onChange, options = {}) {
     const btn = e.target.closest('button')
     if (!btn) return
     if (btn === mode) {
+      if (imagePending) return toast(imageBusy)
       try { display(read(),source.hidden) } catch (err) { toast(err.message) }
       return
     }
@@ -1775,6 +1907,7 @@ export function editor(host, initial, ctx, onChange, options = {}) {
   display(initial,false)
   return {
     read,
+    get imagePending() { return imagePending },
     dirty() {
       try { return read() !== initial } catch { return true }
     },
