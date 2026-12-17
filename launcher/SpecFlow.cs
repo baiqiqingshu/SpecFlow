@@ -11,7 +11,7 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("SpecFlow 研发工作台")]
 [assembly: AssemblyProduct("SpecFlow")]
-[assembly: AssemblyVersion("0.7.1.0")]
+[assembly: AssemblyVersion("0.8.1.0")]
 
 static class Program
 {
@@ -88,10 +88,10 @@ static class Program
         return FindInPath("node.exe");
     }
 
-    static bool Check(out string node, out string git)
+    static bool Check(out string node)
     {
         node = FindNode();
-        git = FindInPath("git.exe");
+        string git = FindInPath("git.exe");
         string custom = Setting("gitPath");
         if (!string.IsNullOrEmpty(custom) && File.Exists(custom)) git = custom;
         if (node == null)
@@ -101,12 +101,17 @@ static class Program
         }
         try
         {
-            Match m = Regex.Match(Run(node, "--version", 10000), "v(\\d+)\\.");
+            // Resolve a version-manager shim to the actual runtime before starting the service.
+            string info = Run(node, "-p \"process.version + '\\n' + process.execPath\"", 10000);
+            Match m = Regex.Match(info, @"(?m)^v(\d+)\.[^\r\n]*\r?\n([^\r\n]+)");
             if (!m.Success || int.Parse(m.Groups[1].Value) < 20)
             {
                 Say("Node.js 版本过低（" + (m.Success ? "v" + m.Groups[1].Value : "未知") + "）。\r\n\r\nSpecFlow 需要 Node.js 20 或更高版本，请升级后重新运行。\r\n检测到的路径：" + node, true);
                 return false;
             }
+            string runtime = m.Groups[2].Value;
+            if (!File.Exists(runtime)) throw new IOException("找不到 Node.js 运行时：" + runtime);
+            node = runtime;
         }
         catch (Exception e)
         {
@@ -127,13 +132,13 @@ static class Program
     {
         try
         {
-            HttpWebRequest req = (HttpWebRequest)WebRequest.Create(Base + "/");
+            HttpWebRequest req = (HttpWebRequest)WebRequest.Create(Base + "/bridge/ping");
             req.Proxy = null;
             req.Timeout = 2000;
-            req.ReadWriteTimeout = 20000;
+            req.ReadWriteTimeout = 2000;
             using (HttpWebResponse res = (HttpWebResponse)req.GetResponse())
             using (StreamReader r = new StreamReader(res.GetResponseStream(), Encoding.UTF8))
-                return r.ReadToEnd().Contains("SpecFlow");
+                return Regex.IsMatch(r.ReadToEnd(), "\"service\"\\s*:\\s*\"specflow-bridge\"");
         }
         catch { return false; }
     }
@@ -155,17 +160,17 @@ static class Program
         string appDir = Path.Combine(Home, "app");
         string server = Path.Combine(appDir, "server.mjs");
         if (!File.Exists(server)) { appDir = Home; server = Path.Combine(Home, "server.mjs"); }
-        if (!File.Exists(server)) { Say("安装不完整：找不到 app\\server.mjs。请完整解压发布包后再运行。", true); return null; }
+        string preload = Path.Combine(appDir, appDir == Home ? @"launcher\service-log.mjs" : "service-log.mjs");
+        if (!File.Exists(server) || !File.Exists(preload)) throw new IOException("安装不完整：缺少服务入口或日志模块。请完整解压发布包后再运行。");
         Directory.CreateDirectory(LogDir);
         string log = Path.Combine(LogDir, "specflow.log");
         try { if (File.Exists(log) && new FileInfo(log).Length > 2 * 1024 * 1024) File.Delete(log); } catch { }
-        File.AppendAllText(log, "\r\n=== " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " 启动 SpecFlow ===\r\n", new UTF8Encoding(false));
-        ProcessStartInfo psi = new ProcessStartInfo("cmd.exe", "/d /s /c \"\"" + node + "\" \"" + server + "\" >> \"" + log + "\" 2>&1\"");
+        ProcessStartInfo psi = new ProcessStartInfo(node, "--import \"" + new Uri(preload).AbsoluteUri + "\" \"" + server + "\"");
         psi.UseShellExecute = false;
         psi.CreateNoWindow = true;
-        psi.WindowStyle = ProcessWindowStyle.Hidden;
         psi.WorkingDirectory = appDir;
         psi.EnvironmentVariables["SPECFLOW_HOME"] = Home;
+        psi.EnvironmentVariables["SPECFLOW_LAUNCH_LOG"] = log;
         return Process.Start(psi);
     }
 
@@ -279,18 +284,24 @@ static class Program
         if (stop) return Stop();
         if (doctor) return Doctor();
 
-        string node, git;
+        string node;
         if (IsService())
         {
             if (!noOpen) Open();
             return 0;
         }
-        if (!Check(out node, out git)) return 1;
-        Process proc = Start(node);
-        if (proc == null) return 1;
-        if (!WaitReady(proc, 30))
+        if (!Check(out node)) return 1;
+        try
         {
-            Say("SpecFlow 启动失败或超时。\r\n\r\n端口：" + Port + "（可能被其他程序占用）\r\n请查看日志：" + Path.Combine(LogDir, "specflow.log") + "\r\n也可运行 SpecFlow.exe --doctor 做环境自检。", true);
+            using (Process proc = Start(node))
+            {
+                if (!WaitReady(proc, 30))
+                    throw new IOException(proc.HasExited ? "Node.js 已退出，退出码：" + proc.ExitCode : "等待服务就绪超时。");
+            }
+        }
+        catch (Exception e)
+        {
+            Say("SpecFlow 启动失败：" + e.Message + "\r\n\r\n端口：" + Port + "，请查看日志：" + Path.Combine(LogDir, "specflow.log") + "\r\n也可运行 SpecFlow.exe --doctor 做环境自检。", true);
             return 1;
         }
         if (!noOpen) Open();

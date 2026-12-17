@@ -93,6 +93,8 @@ API 只允许本机同源 POST，请求头 `X-SpecFlow: 1`。默认监听 `127.0
 
 小应用自动安装：服务启动时执行一次 `installMiniappToHost`（源码态另监听 `openbitfun-app/` 变更）。只替换目标目录中的 `source/`、`package.json`、`meta.json`、`compiled.html`、`.specflow-sync.json`，保留 `storage.json`、`tasks/` 等应用数据；`compiled.html` 写入非空占位文件（宿主 `get_miniapp` 先读它再按 `source/` 重新编译，删除会导致 `Compiled HTML not found`）；内容哈希不变则跳过；OpenBitFun 未安装则跳过。`config.json` 的 `openbitfun.autoSync`（默认 `true`）或 `openbitfun.enabled:false` 关闭；只要设置了 `SPECFLOW_PORT` 环境变量（不论端口是否与配置相同）就不自动同步；`SPECFLOW_OPENBITFUN_AUTOSYNC=1/0` 强制开/关。`SpecFlow.exe` 启动器不设置 `SPECFLOW_PORT`，正常使用不受影响。小应用收到 `target=miniapp` 任务或点“新建会话”时直接启动助手 Agent 会话：2.0 用 `app.chat.open` + `app.chat.sendMessage`（助手普通会话）；1.0.13 用 `app.agent.run(prompt,{sessionName,displayText,appDataWorkspace:'assistant'})`（不传 sessionId/workspacePath）新建并启动，再 `app.chat.focusSession(sessionId)` 在悬浮助手气泡中打开；气泡补充指令复用同一会话，独立窗口复用失败时降级新建。
 
+宿主根目录按 `SPECFLOW_HOST_DIR` → 已存在的 `%APPDATA%/openbitfun` → 已存在的 `%APPDATA%/genmate` → 默认 openbitfun 探测。`node cli.mjs miniapp install` 先验证当前实例的 `/bridge/ping`（`auth:true`），再调用 `installMiniappHost`。1.0.13 的小应用会话是宿主隐藏会话，不进左侧会话历史；主会话领取不受影响。
+
 ## 上下文（context）
 
 `context({code})` 返回 `selected, indexes, templates, rules, specs, documents, requirements, projects, …`：

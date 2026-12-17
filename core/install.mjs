@@ -11,8 +11,14 @@ import {info as bridgeAddress,status as bridgeStatus} from './bridge.mjs'
 const NAMES=['sf','sf-desktop']
 const read=p=>readFileSync(p,'utf8')
 const appData=()=>process.env.APPDATA||join(homedir(),'AppData/Roaming')
-const globalSkills=()=>join(appData(),'openbitfun','skills')
-const hostData=()=>join(appData(),'openbitfun','data')
+export function hostDir(){
+  const override=process.env.SPECFLOW_HOST_DIR?.trim()
+  if(override) return resolve(override)
+  for(const name of ['openbitfun','genmate']) if(statSync(join(appData(),name),{throwIfNoEntry:false})?.isDirectory()) return join(appData(),name)
+  return join(appData(),'openbitfun')
+}
+const globalSkills=()=>join(hostDir(),'skills')
+const hostData=()=>join(hostDir(),'data')
 const skillsSource=()=>isRelease()?join(homeDir(),'skills'):join(appRoot(),'.agents','skills')
 const miniappSource=()=>isRelease()?join(homeDir(),'openbitfun'):join(appRoot(),'openbitfun-app')
 
@@ -156,7 +162,7 @@ export function bridgeInfo(){
   return {url,port,token,claim:claimText(),appRoot:appRoot(),nodePath:config().nodePath||process.execPath,miniappSource:miniappSource(),miniappPath:pkg,miniappBuilt:existsSync(join(pkg,'meta.json')),skillsDir:{global:globalSkills(),source:skillsSource()},connected:bridgeStatus().connected,text:installText(pkg)}
 }
 
-// —— 直接安装/更新到 OpenBitFun：%APPDATA%/openbitfun/data/miniapps/specflow-bridge/ ——
+// —— 直接安装/更新到宿主的 data/miniapps/specflow-bridge/ ——
 // 宿主以目录名为应用 id（meta.json 的 id 须一致），get_miniapp 先读 compiled.html（缺失直接报错），之后按 source/ 重新编译；
 // 因此安装与更新都会写入 compiled.html 占位文件（而不是删除它）。
 // 该目录同时是小应用的数据目录（storage.json、tasks/ 等），更新时只替换 MANAGED 中的条目，其余原样保留。
@@ -182,7 +188,7 @@ function hostOthers(apps){
 
 export function installMiniappToHost({check=false}={}){
   const data=hostData(),apps=join(data,'miniapps'),dest=join(apps,HOST_ID)
-  if(!statSync(data,{throwIfNoEntry:false})?.isDirectory()) return {status:'skipped',reason:'未检测到 OpenBitFun',path:dest,others:[]}
+  if(!statSync(data,{throwIfNoEntry:false})?.isDirectory()) return {status:'skipped',reason:`未检测到 OpenBitFun/GenMate（${hostDir()}）`,path:dest,others:[]}
   const others=hostOthers(apps)
   const {url,token}=bridgeAddress()
   const tmp=mkdtempSync(join(tmpdir(),'sf-miniapp-'))
@@ -197,7 +203,7 @@ export function installMiniappToHost({check=false}={}){
 
     const oldMeta=readJson(join(dest,'meta.json'))
     const synced=readJson(join(dest,SYNC_FILE))
-    const complete=oldMeta?.id===HOST_ID&&(existsSync(join(dest,'compiled.html'))||source.every(([p])=>existsSync(join(dest,'source',p))))
+    const complete=oldMeta?.id===HOST_ID&&existsSync(join(dest,'compiled.html'))&&existsSync(join(dest,'package.json'))&&source.every(([p])=>existsSync(join(dest,'source',p)))
     if(synced?.hash===hash&&complete) return {status:'unchanged',path:dest,others}
     const status=oldMeta?'updated':'installed'
     if(check) return {status,path:dest,others,check:true}

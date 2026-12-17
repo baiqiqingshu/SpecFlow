@@ -1,4 +1,4 @@
-# SpecFlow 0.8.0 · 内网 Agent 部署说明书
+# SpecFlow 0.8.1 · 内网 Agent 部署说明书
 
 本文面向内网环境中的自动化 Agent：按步骤执行即可完成 SpecFlow 的解压、启动、skill 安装、OpenBitFun（内网换皮名 **genmate**）小应用安装与联调验证。所有命令为 PowerShell。发布包根目录下称「解压目录」，示例用 `D:\SpecFlow`，请替换为实际路径。
 
@@ -21,11 +21,11 @@ git --version
   确认实际宿主目录：
 
 ```powershell
-$host = if ($env:SPECFLOW_HOST_DIR) { $env:SPECFLOW_HOST_DIR } `
-  elseif (Test-Path "$env:APPDATA\openbitfun") { "$env:APPDATA\openbitfun" } `
-  elseif (Test-Path "$env:APPDATA\genmate") { "$env:APPDATA\genmate" } `
+$hostRoot = if ($env:SPECFLOW_HOST_DIR) { $env:SPECFLOW_HOST_DIR } `
+  elseif (Test-Path "$env:APPDATA\openbitfun" -PathType Container) { "$env:APPDATA\openbitfun" } `
+  elseif (Test-Path "$env:APPDATA\genmate" -PathType Container) { "$env:APPDATA\genmate" } `
   else { "$env:APPDATA\openbitfun" }
-$host
+$hostRoot
 ```
 
   下文以 `%APPDATA%\genmate` 书写路径；若你的探测结果为 openbitfun，请对应替换。关键目录：
@@ -44,11 +44,11 @@ Get-ChildItem "$env:LOCALAPPDATA\GenMate","$env:LOCALAPPDATA\OpenBitFun" -Filter
 
 ```powershell
 # 1) 校验 SHA256（与 .zip.sha256 文件内容对比）
-Get-FileHash -Algorithm SHA256 -LiteralPath .\SpecFlow-0.8.0-win-x64.zip
-Get-Content .\SpecFlow-0.8.0-win-x64.zip.sha256
+Get-FileHash -Algorithm SHA256 -LiteralPath .\SpecFlow-0.8.1-win-x64.zip
+Get-Content .\SpecFlow-0.8.1-win-x64.zip.sha256
 
 # 2) 解压到可写本地目录（可含中文/空格）；不要解压到业务仓库，也不要在压缩包内直接运行
-Expand-Archive .\SpecFlow-0.8.0-win-x64.zip -DestinationPath D:\
+Expand-Archive .\SpecFlow-0.8.1-win-x64.zip -DestinationPath D:\
 ```
 
 哈希不一致不要继续部署，重新获取发布包。
@@ -76,21 +76,22 @@ cd D:\SpecFlow
 .\SpecFlow.exe --stop     # 停止服务
 ```
 
-- 日志：`logs\specflow.log`。窗口打不开时先看它，或直接用浏览器访问 `http://127.0.0.1:42731/`。
+- Agent 仅启动服务：`$p = Start-Process -FilePath (Join-Path $PWD 'SpecFlow.exe') -ArgumentList '--no-open','--quiet' -PassThru`；用 `$p.WaitForExit(45000)` 只等待启动器，检查 `$p.ExitCode`，再用 `node app\cli.mjs tasks list` 验证是这套实例（不领取任务）。不要用会等待后台服务的 `Start-Process -Wait`。
+- 启动器直接运行实际 Node 可执行文件，不经 `cmd.exe`；日志 `logs\specflow.log` 记录 Node 的启动 PID、异常与正常可观测的退出。服务没就绪时另看 `logs\launcher.log`；窗口打不开但服务在线时，可直接访问 `http://127.0.0.1:42731/`。
 - 修改 `config.json` 后先 `--stop` 再重新启动。
 - 数据在 `data/`（规格仓连接、示例仓、bridge 令牌），升级保留该目录即可。
 
 ## 4. 用户级 skill 安装
 
-skill `sf`（流程）与 `sf-desktop`（与桌面端通信）需要安装到宿主用户级 skill 目录或业务项目：
+在工作台「OpenBitFun 集成」页安装 `sf` 与 `sf-desktop`，目标为宿主用户级 skill 目录或业务项目。以下独立安装器只安装 `sf`：
 
 ```powershell
 # 全局（用户级）：安装到 <宿主目录>\skills（即 %APPDATA%\genmate\skills）
 cd D:\SpecFlow
 node app\install-sf.mjs --global
 
-# 项目级：安装到业务项目的 .agents\skills（在业务项目目录执行，或指定目标）
-node app\install-sf.mjs --project
+# 项目级：在业务项目目录执行，传入发布目录中的安装器绝对路径
+node 'D:\SpecFlow\app\install-sf.mjs' --project
 
 # 只检查不写入 / 检查并更新
 node app\install-sf.mjs --global --check
@@ -100,8 +101,6 @@ node app\install-sf.mjs --global --update
 $env:SPECFLOW_HOST_DIR = 'D:\custom-host'
 node app\install-sf.mjs --global
 ```
-
-也可以在 SpecFlow 界面「OpenBitFun 集成」页点一键安装（等价效果）。
 
 验证：在 genmate 中**新开一个会话**，输入 `/sf` 应能唤出技能。若新会话未加载到 skill，明确让 Agent 读取安装内容中指定的 `SKILL.md`（`%APPDATA%\genmate\skills\sf\SKILL.md` 与 `sf-desktop\SKILL.md`）。
 
@@ -113,32 +112,23 @@ SpecFlow 服务启动时自动把「SpecFlow 桥」小应用安装/更新到 `<�
 
 - 内容未变化时跳过；更新时保留小应用自身数据（`storage.json`、`tasks/`），并写入 `compiled.html` 占位文件（宿主打开时按 `source/` 重新编译）。
 - **只要设置了 `SPECFLOW_PORT` 环境变量就不自动同步**（防测试实例污染宿主）；确需同步时同时设 `SPECFLOW_OPENBITFUN_AUTOSYNC=1`（`=0` 强制关闭）。`SpecFlow.exe` 启动器不设置该变量，正常双击使用不受影响。
-- 手动触发：`npm run sync:openbitfun`（源码目录）或集成页「安装/更新到 OpenBitFun」按钮。
+- Agent 手动确认或安装：`node app\cli.mjs miniapp install`（源码 `node cli.mjs miniapp install`），先验证服务对应这套实例。也可在集成页点击「安装/更新到 OpenBitFun」。`npm run sync:openbitfun` 另同步技能与生成导入包，适用于源码目录。
 - **更新后必须在 genmate 中关闭并重新打开「SpecFlow 桥」**；首次安装后小应用列表里没有出现时，重启 genmate。
 
 ### 5.2 备选：手动导入
 
 SpecFlow「OpenBitFun 集成」页 →「备选：生成导入包并打开文件夹」→ 在 genmate：首页 → 小应用 → **导入小应用** → **选择文件夹**，选中生成的目录。手动导入会产生随机 ID 副本，重复导入前先删除旧的「SpecFlow 桥」。
 
-### 5.3 独立窗口命令行启动（调试/自动化）
+### 5.3 打开标签页或独立窗口
 
-复制一份启动记录再修改：
+在 OpenBitFun/GenMate 选定工作区，进入「小应用 → 已安装 → SpecFlow 桥 → 启动」。需要独立窗口时，在桥标签页点「在独立窗口打开」，确认转移，由宿主建立/复用呈现状态。Agent 同时启动桌面端与小应用时，按 `sf-desktop` 的「启动流程」操作。桥顶部显示「已连接」才算联通。
 
-```powershell
-$src = Get-ChildItem "$host\data\miniapp-desktop\launchers" -Recurse -Filter launch.json -ErrorAction SilentlyContinue | Select-Object -First 1
-# $host 为第 1 节探测的宿主目录；复制后编辑 launch.json：
-#   appId 改为 "specflow-bridge"，workspacePath 改为目标工作区绝对路径
-Copy-Item $src.FullName D:\SpecFlow\launch-specflow-bridge.json
-# 编辑后用窗口壳启动（路径按实际探测）：
-& "$env:LOCALAPPDATA\GenMate\genmate-miniapp-shell.exe" --miniapp-launch "D:\SpecFlow\launch-specflow-bridge.json"
-```
+仅在已有目标宿主为 `specflow-bridge`、目标工作区生成的原始记录时，才可用同一安装的窗口壳 `--miniapp-launch "<launch.json 的绝对路径>"`。记录通常位于 `<宿主目录>\data\miniapp-desktop\launchers\<uuid>\launch.json`。不要复制或篡改其他应用的记录：宿主会按 `launchId` 回读自身记录，重复唤起也可能是聚焦已有窗口后正常退出（退出码 0 不代表新窗口已打开）。短暂退出且没有任何桥窗口时回到宿主小应用列表打开标签页；不要循环调用窗口壳或清空宿主数据。
 
 ### 5.4 会话可见性
 
-小应用启动的会话是**普通助手会话**，可在 OpenBitFun/genmate 的会话历史中继续对话：
-
-- 2.0：走 `app.chat.open` + `app.chat.sendMessage`（助手普通会话）。
-- 1.0.13：`app.agent.run(prompt, {sessionName, displayText})`，**不传 `appDataWorkspace`**，会话工作区为宿主注入的当前工作区，出现在会话历史/助手会话列表。
+- **1.0.13**：`app.agent.run` 创建小应用私有会话；就算不传 `appDataWorkspace`、使用当前项目工作区，仍不会进入左侧会话历史。使用任务「打开会话」或右下角气泡继续。若需要主会话历史，请在目标工作区的普通会话里使用默认的「主会话领取」。
+- **2.0**：检测到 `app.chat.open` + `app.chat.sendMessage` 后走普通助手会话；本轮没有 2.0 客户端实测。
 
 也可从任务「打开会话」进入右下角悬浮气泡介入（气泡输入即向同一会话补充指令）。已知限制：1.0.13 独立窗口下复用旧会话可能因宿主路径 `\\?\` 规范化差异报 workspace 不匹配，气泡补充指令会自动降级为新建会话。
 

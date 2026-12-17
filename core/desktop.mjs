@@ -1,4 +1,4 @@
-// sf-desktop 技能使用的 CLI 子命令：status / items / note（经 dispatch 复用桌面端的写入规则）。
+// sf-desktop 的任务、需求和小应用命令（经 dispatch 复用桌面端的规则）。
 import {readFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {dispatch} from './dispatch.mjs'
@@ -80,6 +80,16 @@ async function tasksCommand(args){
 
 export async function desktopCommand(cmd,args){
   if(cmd==='tasks') return tasksCommand(args)
+  if(cmd==='miniapp'){
+    if(args.length!==1||args[0]!=='install') throw Error('用法: node cli.mjs miniapp install')
+    const ping=await bridgeCall('/bridge/ping')
+    if(ping.service!=='specflow-bridge'||ping.auth!==true) throw Error('端口上的服务与当前 SpecFlow 数据目录不匹配；未改动宿主小应用。')
+    const ob=config().openbitfun
+    if(ob.enabled===false) throw Error('配置已关闭 OpenBitFun 联动；未改动宿主小应用。')
+    const result=dispatch('installMiniappHost')
+    if(result.status==='skipped') throw Error(`${result.reason}：${result.path}`)
+    return `SpecFlow 桥：${result.status}\n${result.path}`
+  }
   if(cmd==='items'){
     const i=args.indexOf('--type'),type=i>=0?String(args[i+1]||'').toLowerCase():''
     if(i>=0&&!TYPES.includes(type)) throw Error(`--type 须为 ${TYPES.join('|')}`)

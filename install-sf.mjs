@@ -9,10 +9,15 @@ const here = dirname(fileURLToPath(import.meta.url))
 const read = path => fs.readFileSync(path,'utf8')
 const binding = join(here,'instance.json')
 const {root,node,version,skills} = fs.existsSync(binding) ? JSON.parse(read(binding)) :
-  {root:here,node:process.execPath,version:JSON.parse(read(join(here,'package.json'))).version}
+  {root:here,node:process.execPath,version:JSON.parse(read(join(here,'package.json'))).version,
+    skills:[join(here,'.agents','skills','sf'),join(here,'..','skills','sf')].find(dir=>fs.existsSync(join(dir,'SKILL.md')))}
 const args = process.argv.slice(2)
 const project = resolve('.agents/skills')
-const globalDir = join(process.env.APPDATA || join(homedir(),'AppData/Roaming'),'openbitfun/skills')
+const appData = process.env.APPDATA || join(homedir(),'AppData/Roaming')
+const override = process.env.SPECFLOW_HOST_DIR?.trim()
+const hostBase = override ? resolve(override) :
+  ['openbitfun','genmate'].map(name=>join(appData,name)).find(dir=>fs.statSync(dir,{throwIfNoEntry:false})?.isDirectory()) || join(appData,'openbitfun')
+const globalDir = join(hostBase,'skills')
 const base = args.includes('--global') ? globalDir : project
 const target = join(base,'sf')
 const source = skills || join(root,'.agents/skills/sf')

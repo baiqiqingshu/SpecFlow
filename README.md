@@ -34,4 +34,6 @@ npm run package      :: 构建并生成 dist/SpecFlow-<版本>-win-x64.zip 与 .
 
 发布目录布局：`SpecFlow.exe`、`config.json`、`app/`、`bridge/`、`skills/`、`openbitfun/`、`demo/`、`docs/`、`README.txt`，不含源码、`.git`、`.local`、`node_modules`。路径约定：发布态数据在 `data/`，源码态在 `.local/`（见 `core/config.mjs`）。
 
+OpenBitFun/GenMate 的安装与启动步骤见 [Agent 部署说明书](docs/Agent部署说明书.md)。若需在 OpenBitFun 1.0.13 主会话历史中保存任务，请用主会话领取，不用小应用后台会话。
+
 仅在可信单用户机器上使用，不要转发本机端口。远程访问权限、分支保护、备份及审批由内网 Git 平台和所在组织管理。

@@ -135,7 +135,7 @@ const r = await app.chat.sendMessage({ text: prompt, displayText });
 ## 4. 小应用安装/更新与自动同步
 
 SpecFlow 的自动安装实现见 `core/install.mjs`：
-- 目标目录 `%APPDATA%/openbitfun/data/miniapps/specflow-bridge/`，直接写入而非通过 UI 导入。
+- 目标目录 `<宿主目录>/data/miniapps/specflow-bridge/`，直接写入而非通过 UI 导入。`hostDir()` 依次用 `SPECFLOW_HOST_DIR`、已存在的 `%APPDATA%/openbitfun`、已存在的 `%APPDATA%/genmate`，默认 openbitfun；`cli.mjs miniapp install` 验证服务实例后可手动安装。
 - 内容哈希（`meta.json` 除生命周期字段外的部分、`package.json`、`source/*`，含预置地址/令牌）记录在 `.specflow-sync.json`，未变则跳过。
 - 变化时只替换 `source/`、`package.json`、`meta.json`、`compiled.html`、`.specflow-sync.json`，保留 `storage.json` 等数据；先写同盘临时目录再替换，失败回滚。
 - 更新时**写入 `compiled.html` 占位 HTML**（不能删除）。首次安装也写入。
@@ -153,6 +153,8 @@ SpecFlow 的自动安装实现见 `core/install.mjs`：
 | `focusSession` 报 `this MiniApp does not hold the bubble composer` / `unknown session` | 未 `claimComposer`，或会话不是本小应用通过 `agent.run/ensureSession` 启动的 | 先 `claimComposer`（幂等）；重开小应用后先 `ensureSession` 恢复绑定再 `focusSession` |
 | `app.net.fetch` 报 `Network target resolves to a private or local address` | 宿主 SSRF 过滤禁止回环/内网 | 用 `app.shell.exec(['curl', ...])` 访问本机服务，权限 `shell.allow: ["curl"]` |
 | `app.chat.open/sendMessage is not a function` | 宿主是 1.0.13（只有 claimComposer/focusSession 等） | 用 `typeof app.chat.open === 'function'` 检测，回退到 1.0.13 `agent.run` 路径 |
+| 1.0.13 新建会话成功但左侧历史没有 | `miniapp_agent_api.rs` 创建时固定调用 `create_hidden_subagent_session_with_workspace`；位置与可见性无关 | Windows 真实独立窗口验证：省略 `appDataWorkspace`、新建并完成回合仍只在气泡可见。要在主历史继续，请用「主会话领取」 |
+| 独立窗口壳一闪退出 | 独立壳拿到宿主的 `reused`（聚焦已有窗口）或 `released`（呈现已释放）会正常退出；单看退出码不能定位 | 首选在宿主的小应用标签页点「在独立窗口打开」并确认。没有可用桥窗口时回到标签页，不重复重放或改造记录 |
 | 独立窗口聊天面板看不到执行过程 | 未 `focusSession`，或未 `claimComposer`，或窗口壳版本旧 | 确认调用顺序 claim → run → focus；确认宿主版本与 `miniapp_chat_snapshot_v1` 能力 |
 | `storage.json` 偶发未写入最新状态 | 1.0.13 窗口壳存储写入偶发未落盘（首次写失败/竞争） | 保存函数 `.catch` 后 400ms 重试一次；不要把关键状态只放在内存 |
 | 更新后小应用仍是旧界面 | 已打开实例未重开；或只替换了部分文件 | 关闭并重新打开小应用；确认 `source/`、`meta.json`、`compiled.html` 都已替换且 `version` 递增 |
@@ -160,7 +162,7 @@ SpecFlow 的自动安装实现见 `core/install.mjs`：
 
 ### 调试手段（实测有效）
 
-1. **独立窗口直接启动小应用**：复制一份启动记录（`%APPDATA%/openbitfun/data/miniapp-desktop/launchers/<uuid>/launch.json`，`appId` 指向目标小应用，`workspacePath` 用 `\\?\D:\...`），执行：
+1. **独立窗口直接启动小应用**：先从宿主卡片打开并生成记录。只重放该宿主为目标 `appId` 和 `workspacePath` 写入的原始记录（`<宿主目录>/data/miniapp-desktop/launchers/<uuid>/launch.json`），不要复制其他应用的记录再改。宿主按 `launchId` 从自己的目录重读记录。使用匹配安装下的窗口壳：
    ```
    C:\Users\Administrator\AppData\Local\OpenBitFun\openbitfun-miniapp-shell.exe --miniapp-launch <launch.json 绝对路径>
    ```

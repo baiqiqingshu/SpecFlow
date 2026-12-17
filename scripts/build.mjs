@@ -24,6 +24,7 @@ export async function build(out = join(root, 'dist', 'app')) {
   copyFileSync(join(root, 'web', 'favicon.svg'), join(out, 'web', 'favicon.svg'))
   copyFileSync(join(root, 'workflows.json'), join(out, 'workflows.json'))
   copyFileSync(join(root, 'install-sf.mjs'), join(out, 'install-sf.mjs'))
+  copyFileSync(join(root, 'launcher', 'service-log.mjs'), join(out, 'service-log.mjs'))
   writeFileSync(join(out, 'package.json'), JSON.stringify({name: 'specflow-app', version, private: true, type: 'module'}))
   console.log(`构建完成：${out}`)
   return out

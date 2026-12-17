@@ -6,7 +6,7 @@
   // 由 SpecFlow「安装小应用」写入的预置配置；手动导入时为空，在界面填写即可。
   const PRESET = /*SF_PRESET*/{"base":"","token":""}/*END*/;
   const DEFAULT_BASE = 'http://127.0.0.1:42731';
-  // 1.0.13 的 appDataWorkspace 必须是单段相对路径，创建与后续复用保持一致；不要传 workspacePath（独立窗口模式下宿主会注入 \\?\ 前缀）。
+  // 1.0.13 的 agent.run 总是创建隐藏的小应用会话。用同一 appDataWorkspace 创建和复用，避免宿主注入的项目路径影响绑定。
   const APP_DATA_WORKSPACE = 'assistant';
   const $ = (id) => document.getElementById(id);
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
