@@ -1,7 +1,7 @@
 {
   "id": "specflow-bridge",
   "name": "SpecFlow 桥",
-  "description": "可选的后台会话方式：接收 SpecFlow 桌面端改派给小应用的任务，创建小应用自有 Agent 会话并回报进度；默认的主会话领取无需本应用。",
+  "description": "接收 SpecFlow 桌面端任务，启动助手 Agent 会话并回报进度",
   "icon": "Workflow",
   "category": "developer",
   "tags": ["SpecFlow", "内网研发"],
@@ -12,6 +12,7 @@
     "shell": {"allow": ["curl"]},
     "net": {"allow": ["127.0.0.1", "localhost"]},
     "node": {"enabled": false},
+    "host": {"chat_composer": true},
     "agent": {"enabled": true, "rate_limit_per_minute": 30}
   },
   "runtime_profile": "compatibility"

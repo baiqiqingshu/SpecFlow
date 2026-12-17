@@ -91,7 +91,7 @@ export function recommend(flows, item, docName = '', path = '', files = null) {
     .sort((a,b) => b.score-a.score || a.i-b.i)
 }
 
-// 执行：默认入队为“主会话领取”（target=session），弹出领取指令对话框；connected 时可改派给小应用后台会话。
+// 执行：默认入队为“主会话领取”（target=session），弹出领取指令对话框；connected 时可改派给小应用（启动助手会话）。
 export async function sendBridge(ctx, w, code, item, prompt, target = 'session') {
   const project = item?.type === 'project' ? item.code : item?.projectIds?.[0] || ''
   const res = await ctx.api('bridgeEnqueue',{title:`${w.title} · ${code}`, prompt:prompt || buildCommand(w,code,ctx.s,null), workflow:w.id, code, project, target})
@@ -109,14 +109,14 @@ function claimDialog(ctx, res) {
     <div class="sd-a-body"><p>请到想执行的 OpenBitFun 会话（<b>小舟</b>或某个<b>项目会话</b>）发送：<b>领取 SpecFlow 任务</b>。该会话的 Agent 会运行 CLI 领取并在本会话执行、回报。</p>
       <pre>${esc(text)}</pre>
       <p class="sd-claim-meta">当前待领取 ${res.pendingSession ?? res.pending ?? '—'} 个。需已安装 sf-desktop 技能（「OpenBitFun 集成」页可一键安装）。</p>
-      <div class="sd-pick-act"><button type="button" data-miniapp ${res.connected && res.id ? '' : 'hidden'} title="改由已连接的“SpecFlow 桥”小应用在后台会话执行">改用小应用后台会话</button><button type="button" class="sd-main" data-copy>复制领取指令</button></div></div>`
+      <div class="sd-pick-act"><button type="button" data-miniapp ${res.connected && res.id ? '' : 'hidden'} title="改由已连接的“SpecFlow 桥”小应用直接新建并启动助手会话">改用小应用（启动助手会话）</button><button type="button" class="sd-main" data-copy>复制领取指令</button></div></div>`
   dialog.onclick = async e => {
     if (e.target === dialog || e.target.closest('[data-close]')) return dialog.close()
     try {
       if (e.target.closest('[data-copy]')) await ctx.copy(text)
       else if (e.target.closest('[data-miniapp]')) {
         await ctx.api('bridgeRetarget',{id:res.id, target:'miniapp'})
-        ctx.toast('已改由小应用后台会话执行')
+        ctx.toast('已改由小应用启动助手会话执行')
         dialog.close()
       }
     } catch (err) { ctx.toast(err.message) }

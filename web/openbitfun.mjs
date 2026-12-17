@@ -40,8 +40,8 @@ export function render(el, ctx) {
       <li><b>主会话领取（默认）</b>：点击“执行”→ 在目标 OpenBitFun 会话发送“领取 SpecFlow 任务”→ Agent 在该会话内执行。会话在 OpenBitFun 主会话列表中，可正常介入、查看历史。未领取的任务保留 24 小时。</li>
       <li>会话工作区若不是任务的项目目录，Agent 会用绝对路径读写项目文件；在项目会话中领取则可直接用相对路径。</li>
       <li>安装 <code>sf-desktop</code> 后，Agent 可用 <code>node cli.mjs status/items/note/report</code> 更新需求状态、追加进度，用 <code>tasks report</code> 回报结果。</li>
-      <li><b>小应用后台会话（可选）</b>：导入并打开“SpecFlow 桥”后，“执行”弹框中可改用“小应用后台会话”；任务由小应用轮询领取并创建小应用自有会话（<b>不在主会话列表</b>，需在小应用里点“打开会话”）。</li>
-      <li>小应用限制：不能监听端口，宿主禁止 <code>net.fetch</code> 访问本机地址，因此通过 <code>curl</code> 轮询；项目会话创建若报 <code>workspace does not match</code> 是宿主已知限制，小应用会自动降级为助理会话，仍失败请改用主会话领取。</li>
+      <li><b>小应用后台会话（可选）</b>：导入并打开“SpecFlow 桥”后，“执行”弹框中可改用“小应用后台会话”；任务由小应用轮询领取，直接启动一个助手 Agent 会话并立即开始执行，会话显示在右下角悬浮助手气泡中（可随时输入补充指令介入）；OpenBitFun 2.0 走普通助手会话，1.0.13 为小应用自有会话（不在主会话列表，需在小应用里点“打开会话”）。小应用顶部“新建会话”可手动启动助手会话。</li>
+      <li>小应用限制：不能监听端口，宿主禁止 <code>net.fetch</code> 访问本机地址，因此通过 <code>curl</code> 轮询；自动安装会写入 <code>compiled.html</code> 占位文件（宿主打开小应用时按 <code>source/</code> 重新编译），不会再因缺少它而打不开。1.0.13 独立窗口模式下复用旧会话可能报 workspace 不匹配，气泡补充指令会自动新建会话；仍失败请改用主会话领取。</li>
     </ol></section>
   </div>`
   const slot = name => el.querySelector(`[data-slot="${name}"]`)

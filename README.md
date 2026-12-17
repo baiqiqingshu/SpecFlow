@@ -4,7 +4,7 @@
 
 ## 使用发布包（Windows x64）
 
-1. 系统 PATH 中需有 **Node.js 22+** 与 **Git**（发布包不内置，复用你本机 `~/.ssh` 与 Git 登录状态）。
+1. 系统 PATH 中需有 **Node.js 20+** 与 **Git**（发布包不内置，复用你本机 `~/.ssh` 与 Git 登录状态）。
 2. 从 [Releases](https://github.com/baiqiqingshu/SpecFlow/releases/latest) 下载 `SpecFlow-<版本>-win-x64.zip` 与 `.sha256`，核对后完整解压到可写目录。
 3. 双击 `SpecFlow.exe`：缺少 node/git 时有中文提示；否则后台启动服务并打开独立窗口。`config.json` 默认 `demo:true`，首次启动自动生成会议室预约示例（`data/demo-repo`、`data/demo-code`）。
 4. `SpecFlow.exe --stop` 停止服务，`SpecFlow.exe --doctor` 环境自检（写入 `logs/doctor.txt`）。命令行：`node app\cli.mjs list`。
@@ -22,7 +22,7 @@
 
 ## 源码运行与打包
 
-需要 Node.js 22+ 和 Git。
+需要 Node.js 20+ 和 Git。
 
 ```bat
 npm install
