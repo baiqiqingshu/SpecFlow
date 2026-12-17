@@ -1,12 +1,13 @@
 // SpecFlow 桥（可选的后台会话方式）：轮询 SpecFlow 桌面端 target=miniapp 的任务 → 启动 OpenBitFun 助手 Agent 会话 → 回报状态。
 // 默认的“主会话领取”不经过本应用（见 sf-desktop 技能的 tasks claim）。
 // 小应用的 app.net.fetch 会拦截 127.0.0.1/内网地址（宿主 SSRF 过滤），因此默认经 app.shell.exec 调用 curl；net.fetch 可用时自动优先。
-// 会话：OpenBitFun 2.0 走 app.chat.open + app.chat.sendMessage（助手普通会话）；1.0.13 用 app.agent.run（不带 appDataWorkspace，会话落在宿主注入的当前工作区，成为普通会话、可在会话历史中看到）直接新建并启动会话，再用 app.chat.focusSession 在气泡中打开。
+// 会话：OpenBitFun 2.0 走 app.chat.open + app.chat.sendMessage（助手普通会话）；1.0.13 用 app.agent.run 直接新建并启动会话，再用 app.chat.focusSession 在气泡中打开。
 (() => {
   // 由 SpecFlow「安装小应用」写入的预置配置；手动导入时为空，在界面填写即可。
   const PRESET = /*SF_PRESET*/{"base":"","token":""}/*END*/;
   const DEFAULT_BASE = 'http://127.0.0.1:42731';
-  // 1.0.13 不传 appDataWorkspace/workspacePath/sessionId，由宿主注入当前工作区：会话是普通助手会话，能在 OpenBitFun 会话历史中看到。旧任务记录里的 appDataWorkspace 字段读取时忽略。
+  // 1.0.13 的 appDataWorkspace 必须是单段相对路径，创建与后续复用保持一致；不要传 workspacePath（独立窗口模式下宿主会注入 \\?\ 前缀）。
+  const APP_DATA_WORKSPACE = 'assistant';
   const $ = (id) => document.getElementById(id);
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const msg = (e) => String(e && e.message || e);
@@ -98,7 +99,7 @@
     head.push('完成后如已安装 sf-desktop 技能，请按其说明更新需求状态、追加进度并回报任务结果。');
     return head.join('\n') + '\n\n' + t.prompt;
   }
-  // 直接启动一个新会话并开始一轮：2.0 = 助手普通会话；1.0.13 = app.agent.run（不传 sessionId/workspacePath/appDataWorkspace，宿主注入当前工作区，成为普通会话、会话历史可见）
+  // 直接启动一个新会话并开始一轮：2.0 = 助手普通会话；1.0.13 = app.agent.run（不传 sessionId/workspacePath）
   async function startSession(prompt, displayText, sessionName) {
     await claim();
     if (isV2Chat()) {
@@ -110,16 +111,16 @@
     const errs = [];
     try {
       if (typeof app.agent?.run !== 'function') throw new Error('宿主未提供 app.agent.run');
-      const r = await app.agent.run(prompt, { sessionName, displayText });
+      const r = await app.agent.run(prompt, { sessionName, displayText, appDataWorkspace: APP_DATA_WORKSPACE });
       if (!r || !r.sessionId) throw new Error('run 未返回 sessionId');
       return { sessionId: r.sessionId, turnId: r.turnId, kind: '助手会话' };
     } catch (e) { errs.push('直接 run：' + msg(e)); }
-    // 兼容其他宿主版本：ensureSession 新建后再 run（同样不带 appDataWorkspace）
+    // 兼容其他宿主版本：ensureSession 新建后再 run
     try {
       if (typeof app.agent?.ensureSession !== 'function') throw new Error('宿主未提供 app.agent.ensureSession');
-      const s = await app.agent.ensureSession({ sessionName });
+      const s = await app.agent.ensureSession({ sessionName, appDataWorkspace: APP_DATA_WORKSPACE });
       if (!s || !s.sessionId) throw new Error('ensureSession 未返回 sessionId');
-      const r = await app.agent.run(prompt, { sessionId: s.sessionId, sessionName, displayText });
+      const r = await app.agent.run(prompt, { sessionId: s.sessionId, sessionName, displayText, appDataWorkspace: APP_DATA_WORKSPACE });
       if (!r || !r.sessionId) throw new Error('run 未返回 sessionId');
       return { sessionId: r.sessionId, turnId: r.turnId, kind: '助手会话' };
     } catch (e) { errs.push('ensureSession + run：' + msg(e)); }
@@ -135,6 +136,7 @@
     try {
       const r = await startSession(buildPrompt(t, false), display, name);
       rec.sessionId = r.sessionId; rec.turnId = r.turnId; rec.kind = r.kind; rec.sessionName = name;
+      if (!isV2Chat()) rec.appDataWorkspace = APP_DATA_WORKSPACE;
       await report(t.id, { state: 'running', sessionId: rec.sessionId, message: rec.kind + (rec.message ? '；' + rec.message : '') });
       if (cfg.autoFocus) await focus(rec);
     } catch (e) {
@@ -152,7 +154,7 @@
       if (!isV2Chat() && !live.has(rec.id)) {
         try {
           if (typeof app.agent?.ensureSession !== 'function') throw new Error('宿主未提供 app.agent.ensureSession');
-          await app.agent.ensureSession({ sessionId: rec.sessionId, sessionName: rec.sessionName || rec.title });
+          await app.agent.ensureSession({ sessionId: rec.sessionId, sessionName: rec.sessionName || rec.title, appDataWorkspace: rec.appDataWorkspace || APP_DATA_WORKSPACE });
           live.add(rec.id);
         } catch (e) { setErr('无法打开会话：' + msg(e)); return; }
       }
@@ -174,6 +176,7 @@
     try {
       const r = await startSession(prompt, display, name);
       const rec = { id: 'local-' + Date.now(), title: '手动启动的助手会话', local: true, kind: r.kind, state: 'running', at: Date.now(), message: '', sessionId: r.sessionId, turnId: r.turnId, sessionName: name };
+      if (!isV2Chat()) rec.appDataWorkspace = APP_DATA_WORKSPACE;
       tasks.unshift(rec); live.add(rec.id); saveTasks(); render();
       await focus(rec);
     } catch (e) { setErr('创建会话失败：' + msg(e)); }
@@ -217,7 +220,8 @@
     const rec = pick();
     if (!rec) throw new Error('未找到对应任务会话，请先在“任务”列表中打开会话');
     const sessionName = rec.sessionName || rec.title;
-    const opts = { sessionName, displayText };
+    const appDataWorkspace = rec.appDataWorkspace || APP_DATA_WORKSPACE;
+    const opts = { sessionName, displayText, appDataWorkspace };
     if (payload && payload.imageContexts) opts.imageContexts = payload.imageContexts;
     let r;
     try {
@@ -227,7 +231,7 @@
       // 宿主会话工作区与本次参数不一致（如独立窗口模式的 \\?\ 路径规范化差异）：降级为新建会话
       const r2 = await app.agent.run(text, opts);
       if (!r2 || !r2.sessionId) throw new Error('新建会话未返回 sessionId');
-      rec.sessionId = r2.sessionId; rec.turnId = r2.turnId; rec.sessionName = sessionName;
+      rec.sessionId = r2.sessionId; rec.turnId = r2.turnId; rec.sessionName = sessionName; rec.appDataWorkspace = appDataWorkspace;
       rec.state = 'running'; rec.message = '用户已介入（原会话无法复用，已新建会话）';
       if (!rec.local) await report(rec.id, { state: 'running', sessionId: rec.sessionId, message: rec.message });
       saveTasks(); render();

@@ -12,13 +12,7 @@ const {root,node,version,skills} = fs.existsSync(binding) ? JSON.parse(read(bind
   {root:here,node:process.execPath,version:JSON.parse(read(join(here,'package.json'))).version}
 const args = process.argv.slice(2)
 const project = resolve('.agents/skills')
-// 宿主目录探测：SPECFLOW_HOST_DIR > %APPDATA%/openbitfun 存在 > %APPDATA%/genmate（内网换皮）存在 > 默认 openbitfun
-const appDataRoot = process.env.APPDATA || join(homedir(),'AppData/Roaming')
-const hostBase = process.env.SPECFLOW_HOST_DIR?.trim() ? resolve(process.env.SPECFLOW_HOST_DIR.trim()) :
-  fs.statSync(join(appDataRoot,'openbitfun'),{throwIfNoEntry:false})?.isDirectory() ? join(appDataRoot,'openbitfun') :
-  fs.statSync(join(appDataRoot,'genmate'),{throwIfNoEntry:false})?.isDirectory() ? join(appDataRoot,'genmate') :
-  join(appDataRoot,'openbitfun')
-const globalDir = join(hostBase,'skills')
+const globalDir = join(process.env.APPDATA || join(homedir(),'AppData/Roaming'),'openbitfun/skills')
 const base = args.includes('--global') ? globalDir : project
 const target = join(base,'sf')
 const source = skills || join(root,'.agents/skills/sf')

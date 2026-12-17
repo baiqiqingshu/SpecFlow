@@ -42,17 +42,17 @@ SpecFlow 直接把本应用写入 OpenBitFun 的小应用目录 `%APPDATA%/openb
 
 ## 会话模式
 
-- 1.0.13 **不传 `appDataWorkspace`**（也不传 `workspacePath`/`sessionId`）：会话落在宿主注入的当前工作区，成为**普通助手会话**，可在 OpenBitFun 会话历史中看到并继续。旧版本任务记录中遗留的 `appDataWorkspace` 字段读取时忽略。
+- 统一使用 `appDataWorkspace = 'assistant'`（单段相对路径，落在小应用数据目录下），创建与后续复用保持同一值；**不传 `workspacePath`**（独立窗口模式下宿主会注入 `\\?\` 前缀路径）。
 - 气泡输入框：先 `app.chat.claimComposer({title, composer.placeholder, welcome})` 领取（幂等），`focusSession` 依赖它；领取失败会在界面显示错误，不静默吞掉。
 - **OpenBitFun 2.0**（`app.chat.open` 与 `app.chat.sendMessage` 都存在）：`claimComposer` → `app.chat.open({})` → `app.chat.sendMessage({text, displayText})`，走**助手普通会话**（助手工作区，无会话时自动新建），返回 `{sessionId, turnId}`；该回合的 `agent:event` 会转发给小应用。
-- **OpenBitFun 1.0.13**（没有 `chat.open/sendMessage`）：`claimComposer` → `app.agent.run(prompt, {sessionName, displayText})`（**不传 sessionId/workspacePath/appDataWorkspace**）直接新建并启动会话 → `app.chat.focusSession(sessionId)` 在气泡中打开。若该路径失败，回退 `app.agent.ensureSession({sessionName})` + `app.agent.run(prompt, {sessionId, sessionName, displayText})`；两条路径都失败时，失败消息会同时列出两条错误，便于排查。
-- 气泡补充指令（`chat.onUserMessage`）：2.0 用 `app.chat.sendMessage({text, displayText})`；1.0.13 用 `app.agent.run(text, {sessionId, sessionName, displayText, imageContexts?})` 复用同一会话。
+- **OpenBitFun 1.0.13**（没有 `chat.open/sendMessage`）：`claimComposer` → `app.agent.run(prompt, {sessionName, displayText, appDataWorkspace:'assistant'})`（**不传 sessionId，也不传 workspacePath**）直接新建并启动会话 → `app.chat.focusSession(sessionId)` 在气泡中打开。若该路径失败，回退 `app.agent.ensureSession({sessionName, appDataWorkspace})` + `app.agent.run(prompt, {sessionId, sessionName, displayText, appDataWorkspace})`；两条路径都失败时，失败消息会同时列出两条错误，便于排查。
+- 气泡补充指令（`chat.onUserMessage`）：2.0 用 `app.chat.sendMessage({text, displayText})`；1.0.13 用 `app.agent.run(text, {sessionId, sessionName, displayText, appDataWorkspace, imageContexts?})` 复用同一会话。
 
 ## 已知限制
 
 - 1.0.13 **独立窗口模式**下复用旧会话时，宿主可能因 `workspacePath` 规范化差异（`\\?\` 前缀）报 `MiniApp agent session workspace does not match this run`；此时气泡补充指令会自动降级为**新建会话**（不传 `sessionId`），并更新任务记录。
-- 重开小应用后（进程内已启动会话集合为空）点“打开会话”：1.0.13 先尝试 `app.agent.ensureSession({sessionId, sessionName})` 恢复绑定再 `focusSession`，失败会显式提示“无法打开会话”及原因。
-- 1.0.13 与 2.0 的会话都是**普通助手会话**，可在 OpenBitFun 会话历史中看到并继续，也可从本小应用“打开会话”进入气泡观察或介入。
+- 重开小应用后（进程内已启动会话集合为空）点“打开会话”：1.0.13 先尝试 `app.agent.ensureSession({sessionId, sessionName, appDataWorkspace})` 恢复绑定再 `focusSession`，失败会显式提示“无法打开会话”及原因。
+- 1.0.13 的会话是**小应用自有会话**，在 OpenBitFun 主会话列表中不可见，只能从本小应用“打开会话”进入气泡；2.0 走普通助手会话，可在主会话列表中看到。
 - 想让任务在项目工作区/主会话中执行，请使用 SpecFlow 的“主会话领取”。
 
 ## 实现要点
