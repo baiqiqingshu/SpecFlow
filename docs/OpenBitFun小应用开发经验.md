@@ -75,7 +75,7 @@ storage.json       宿主管理的 KV 存储（{key: value}）
 | `run(prompt,{sessionName, displayText})`（不传 appDataWorkspace） | 成功，会话工作区为宿主注入的 `workspacePath`；但独立窗口下为 `\\?\D:\...`，后续带 `sessionId` 复用会因路径规范化差异报 workspace 不匹配 |
 | `ensureSession` 创建后 `focusSession(sessionId)` | 成功（但会话无法用 run 启动，见第一行） |
 
-由此得到 1.0.13 的**推荐主路径**：
+由此得到 1.0.13 的推荐主路径（**0.8.0 起已改为不传 `appDataWorkspace`，见 3.2.1：会话落在宿主注入的当前工作区、在会话历史中可见**；下面保留原实测记录供对照）：
 
 ```js
 // 1) 领取悬浮助手气泡（幂等，focusSession 依赖它）
@@ -107,6 +107,14 @@ await app.chat.focusSession(r.sessionId);
 - `displayText` 与 `prompt` 分离：`prompt` 可以带内部协议/长上下文，`displayText` 给用户看，避免气泡里出现内部提示词。
 - 1.0.13 会话是隐藏子会话（`sessionKind: subagent`，`createdBy: miniapp-agent:<appId>:<runId>`），不在主会话列表；2.0 的普通会话桥接则使用助手工作区普通会话。
 
+### 3.2.1 会话历史可见性（0.8.0 起）
+
+- 1.0.13 传 `appDataWorkspace`（如 `'assistant'`）会把会话放到小应用数据目录下的私有工作区，属于小应用自有/隐藏会话，**OpenBitFun 会话历史中看不到**。
+- 0.8.0 起 1.0.13 主路径改为 `app.agent.run(prompt, {sessionName, displayText})`，**不传 `appDataWorkspace`、不传 `workspacePath`、不传 `sessionId`**：宿主把当前工作区（主窗口标签为当前工作区；独立窗口为启动记录里的 `workspacePath`）作为会话工作区，会话成为普通助手会话，可在会话历史中继续对话。`ensureSession` 恢复绑定、气泡补充指令复用同样不带 `appDataWorkspace`。
+- 独立窗口的 `workspacePath` 可能带 `\\?\` 前缀，复用带 `sessionId` 的回合仍可能报 `workspace does not match`，此时降级为新建会话并更新记录（与旧版相同）。
+- 2.0 走 `app.chat.open + app.chat.sendMessage`，本来就是普通助手会话。
+- 该结论按 1.0.13 源码中 `miniapp_agent_api.rs` 对 `appDataWorkspace` 缺省时取当前工作区的逻辑推断，本机 1.0.13 未做窗口实测；若宿主行为有出入，以“会话列表是否出现”为准再决定是否改回 `appDataWorkspace`。
+
 ### 3.3 2.0 普通会话桥接
 
 检测方式：
@@ -135,7 +143,8 @@ const r = await app.chat.sendMessage({ text: prompt, displayText });
 ## 4. 小应用安装/更新与自动同步
 
 SpecFlow 的自动安装实现见 `core/install.mjs`：
-- 目标目录 `%APPDATA%/openbitfun/data/miniapps/specflow-bridge/`，直接写入而非通过 UI 导入。
+- 宿主目录 `hostDir()`：`SPECFLOW_HOST_DIR` 环境变量（绝对路径）> `%APPDATA%/openbitfun`（存在）> `%APPDATA%/genmate`（内网换皮名，存在）> 默认 `%APPDATA%/openbitfun`。用户级 skill 目录 `<宿主目录>/skills`，小应用目录 `<宿主目录>/data/miniapps/specflow-bridge/`。`install-sf.mjs --global` 用同一探测规则。宿主未检测到时 `installMiniappToHost` 返回 `skipped` 并在原因中带上探测路径。
+- 目标目录 `<宿主目录>/data/miniapps/specflow-bridge/`，直接写入而非通过 UI 导入。
 - 内容哈希（`meta.json` 除生命周期字段外的部分、`package.json`、`source/*`，含预置地址/令牌）记录在 `.specflow-sync.json`，未变则跳过。
 - 变化时只替换 `source/`、`package.json`、`meta.json`、`compiled.html`、`.specflow-sync.json`，保留 `storage.json` 等数据；先写同盘临时目录再替换，失败回滚。
 - 更新时**写入 `compiled.html` 占位 HTML**（不能删除）。首次安装也写入。
@@ -149,7 +158,7 @@ SpecFlow 的自动安装实现见 `core/install.mjs`：
 | 现象 | 根因 | 解决/排查 |
 | --- | --- | --- |
 | 打开小应用报 `Compiled HTML not found: <id>` | 安装/更新时删除了 `compiled.html`，或首次安装未写 | 安装/更新时写入非空占位 `compiled.html`；确认目标目录存在该文件 |
-| `agent.run` 报 `MiniApp agent session workspace does not match this run` | ① `ensureSession` 创建后 `run(sessionId)` 在 1.0.13 的校验不通过；② 独立窗口 `workspacePath` 注入 `\\?\` 前缀，与规范化后的会话工作区不一致；③ `appDataWorkspace` 带 `/` 导致路径规范化差异 | 用 `run(prompt,{sessionName,displayText,appDataWorkspace:'assistant'})`（不传 sessionId/workspacePath）直接新建并启动；复用必须带相同 `appDataWorkspace`；单段相对路径；独立窗口复用失败时降级新建会话 |
+| `app.agent.run` 报 `MiniApp agent session workspace does not match this run` | ① 早期版本 `ensureSession` 创建后 `run(sessionId)` 校验不通过；② 独立窗口 `workspacePath` 注入 `\\?\` 前缀，与规范化后的会话工作区不一致；③ 带 `sessionId` 复用时工作区与创建时不同 | 0.8.0 起用 `run(prompt,{sessionName,displayText})`（不传 sessionId/workspacePath/appDataWorkspace）直接新建并启动；复用必须与创建时工作区一致；独立窗口复用失败时降级新建会话 |
 | `focusSession` 报 `this MiniApp does not hold the bubble composer` / `unknown session` | 未 `claimComposer`，或会话不是本小应用通过 `agent.run/ensureSession` 启动的 | 先 `claimComposer`（幂等）；重开小应用后先 `ensureSession` 恢复绑定再 `focusSession` |
 | `app.net.fetch` 报 `Network target resolves to a private or local address` | 宿主 SSRF 过滤禁止回环/内网 | 用 `app.shell.exec(['curl', ...])` 访问本机服务，权限 `shell.allow: ["curl"]` |
 | `app.chat.open/sendMessage is not a function` | 宿主是 1.0.13（只有 claimComposer/focusSession 等） | 用 `typeof app.chat.open === 'function'` 检测，回退到 1.0.13 `agent.run` 路径 |
@@ -157,6 +166,7 @@ SpecFlow 的自动安装实现见 `core/install.mjs`：
 | `storage.json` 偶发未写入最新状态 | 1.0.13 窗口壳存储写入偶发未落盘（首次写失败/竞争） | 保存函数 `.catch` 后 400ms 重试一次；不要把关键状态只放在内存 |
 | 更新后小应用仍是旧界面 | 已打开实例未重开；或只替换了部分文件 | 关闭并重新打开小应用；确认 `source/`、`meta.json`、`compiled.html` 都已替换且 `version` 递增 |
 | 小应用列表不出现/需要重启 OpenBitFun | 宿主启动时读取小应用列表 | 重启 OpenBitFun；直接写入 `miniapps/<id>/` 目录后重新打开列表 |
+| 内网安装后宿主目录找不到（换皮 genmate） | 代码/文档写死 `%APPDATA%/openbitfun` | 0.8.0 起走 `hostDir()` 探测；非默认位置设 `SPECFLOW_HOST_DIR` |
 
 ### 调试手段（实测有效）
 
@@ -178,8 +188,9 @@ SpecFlow 的自动安装实现见 `core/install.mjs`：
 - [ ] `meta.json`：`id` 与目录名一致；权限最小集；需要 Agent 时 `agent.enabled=true`；需要气泡时加 `host.chat_composer=true`；需要执行任务保持 `runtime_profile: "compatibility"`。
 - [ ] 目录内始终有非空 `compiled.html` 占位文件；更新流程不删除它。
 - [ ] `node.enabled=false` 且不需要 Worker 时 `worker.js` 留空；需要本机 HTTP 时用 `shell.exec` + curl。
-- [ ] 1.0.13 会话创建用 `agent.run(prompt, {sessionName, displayText, appDataWorkspace})`（不传 sessionId/workspacePath）；`appDataWorkspace` 单段相对路径；复用带相同 `appDataWorkspace`。
-- [ ] 2.0 用 `isV2Chat()` 检测并走 `chat.open` + `chat.sendMessage`；保留 1.0.13 回退。
+- [ ] 1.0.13 会话创建用 `agent.run(prompt, {sessionName, displayText})`（不传 sessionId/workspacePath/appDataWorkspace，会话为普通会话、历史可见）；2.0 用 `isV2Chat()` 检测并走 `chat.open` + `chat.sendMessage`；保留 1.0.13 回退。
+- [ ] 宿主目录兼容换皮名：skill/小应用安装走 `hostDir()` 探测（`SPECFLOW_HOST_DIR` > openbitfun > genmate），不要写死 `%APPDATA%/openbitfun`。
+- [ ] 小应用形态：一个“桥”小应用 + 主会话领取即可，不做两版小应用，也不把桌面端工作台整体塞进小应用（无本地端口、`net.fetch` 拦截回环、窗口尺寸受限；桌面端用独立窗口打开 `http://127.0.0.1:42731/`）。
 - [ ] `claimComposer` 幂等调用，`focusSession` 在 run 之后调用；错误显式显示。
 - [ ] 处理 `dialog-turn-completed/failed/cancelled/interrupted`；按 `sessionId` + `turnId` 匹配并上报；手动会话不要上报到外部队列。
 - [ ] 存储写入失败有重试；更新后提示用户关闭再打开小应用。
@@ -190,7 +201,7 @@ SpecFlow 的自动安装实现见 `core/install.mjs`：
 | 能力 | 1.0.13（安装态） | 2.0（源码 HEAD） |
 | --- | --- | --- |
 | 呈现 | Tauri 主窗口标签 + 独立 `miniapp-shell` 窗口 | NSH 主窗口/独立窗口（`miniAppWindows`） |
-| 小应用会话 | `app.agent.*` 隐藏子会话（Cowork） | `app.chat.*` 普通会话为主；仍保留 `agent.*` |
+| 小应用会话 | `app.agent.*` 普通会话（不传 appDataWorkspace，历史可见） | `app.chat.*` 普通会话为主；仍保留 `agent.*` |
 | 气泡 | `claimComposer` + `focusSession` + `setComposerDraft` | `claimComposer` + `focusSession`（确保普通会话）+ `open/toggle/close` |
 | 发消息 | `app.agent.run` | `app.chat.sendMessage({text, displayText})` |
 | 消息拦截 | `chat.onUserMessage`（气泡输入） | `chat.onUserMessage`（普通会话输入拦截，需用 `sendMessage` 回送） |

@@ -97,7 +97,7 @@ const server=createServer(async(req,res)=>{
     res.writeHead(200,{'Content-Type':types[path.split('.').pop()]+'; charset=utf-8'});res.end(body)
   }catch(e){send(400,{error:e.message})}
 })
-// 小应用“SpecFlow 桥”自动安装/更新到 OpenBitFun（%APPDATA%/openbitfun/data/miniapps/specflow-bridge/）
+// 小应用“SpecFlow 桥”自动安装/更新到宿主目录（%APPDATA%/openbitfun，或内网 genmate 的 %APPDATA%/genmate）下的 data/miniapps/specflow-bridge/
 // config.json：openbitfun.enabled=false 或 openbitfun.autoSync=false 关闭；源码态监听 openbitfun-app/ 变更即更新。
 // 以 SPECFLOW_PORT 环境变量指定端口的实例（测试/并行实例）默认不同步，避免把临时令牌写进宿主；SPECFLOW_OPENBITFUN_AUTOSYNC=1/0 强制开/关。
 function autoSyncMiniapp(){

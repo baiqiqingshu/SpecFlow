@@ -55,7 +55,7 @@ copy('demo', 'demo')
 }
 
 mkdirSync(join(stage, 'docs'))
-for (const doc of ['安装与使用.md', 'contract.md']) {
+for (const doc of ['安装与使用.md', 'contract.md', 'Agent部署说明书.md']) {
   if (existsSync(join(root, 'docs', doc))) copy(`docs/${doc}`, `docs/${doc}`)
   else warn(`缺少 docs/${doc}，已跳过`)
 }
@@ -72,8 +72,8 @@ writeFileSync(join(stage, 'README.txt'), `SpecFlow ${version} 快速开始（Win
 5. 命令行：node app\\cli.mjs list\r
 \r
 目录说明：app 编译产物；bridge Python 文件转接层；skills 内置技能；openbitfun OpenBitFun 小应用；\r
-demo 示例种子；docs 使用文档；data 运行后生成（升级时请保留）。\r
-详细说明见 docs\\安装与使用.md。\r
+demo 示例种子；docs 使用文档；data 运行后生成（升级时请保留）。内网宿主名可能为 genmate。\r
+详细说明见 docs\\安装与使用.md；内网 Agent 部署见 docs\\Agent部署说明书.md。\r
 `)
 
 const zip = join(dist, `${name}.zip`)

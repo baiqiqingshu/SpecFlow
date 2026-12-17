@@ -9,7 +9,7 @@
 3. 双击 `SpecFlow.exe`：缺少 node/git 时有中文提示；否则后台启动服务并打开独立窗口。`config.json` 默认 `demo:true`，首次启动自动生成会议室预约示例（`data/demo-repo`、`data/demo-code`）。
 4. `SpecFlow.exe --stop` 停止服务，`SpecFlow.exe --doctor` 环境自检（写入 `logs/doctor.txt`）。命令行：`node app\cli.mjs list`。
 
-详见 [安装与使用](docs/安装与使用.md) · [数据和接口](docs/contract.md) · [开发交接](docs/开发交接.md)。
+详见 [安装与使用](docs/安装与使用.md) · [数据和接口](docs/contract.md) · [开发交接](docs/开发交接.md) · [Agent 部署说明书](docs/Agent部署说明书.md)。
 
 ## 架构
 
@@ -18,7 +18,7 @@
 - `web/`：浏览器端 ES 模块，入口 `main.mjs`（导航：工作台、需求管理、问题单、项目管理、测试用例、技能工作流、模板管理、版本仓库、本机设置、OpenBitFun 集成、帮助）。
 - `cli.mjs`：与工作台共用同一规格仓的命令行。
 - `launcher/SpecFlow.cs`：桌面启动器，由 `csc.exe` 编译为 `SpecFlow.exe`。
-- `bridge/`、`.agents/skills/`（`sf`、`sf-desktop`）、`openbitfun-app/`、`demo/`：随包资源。`openbitfun-app/` 是 OpenBitFun 小应用“SpecFlow 桥”，服务启动时自动安装/更新到 OpenBitFun（`config.json` 的 `openbitfun.autoSync:false` 可关闭；设置了 `SPECFLOW_PORT` 环境变量的实例不自动同步，`SPECFLOW_OPENBITFUN_AUTOSYNC=1` 强制；`SpecFlow.exe` 启动器不设置该变量，正常使用不受影响），无需手动导入。
+- `bridge/`、`.agents/skills/`（`sf`、`sf-desktop`）、`openbitfun-app/`、`demo/`：随包资源。`openbitfun-app/` 是 OpenBitFun 小应用“SpecFlow 桥”，服务启动时自动安装/更新到 OpenBitFun（`config.json` 的 `openbitfun.autoSync:false` 可关闭；设置了 `SPECFLOW_PORT` 环境变量的实例不自动同步，`SPECFLOW_OPENBITFUN_AUTOSYNC=1` 强制；`SpecFlow.exe` 启动器不设置该变量，正常使用不受影响），无需手动导入。内网 OpenBitFun 换皮名可能为 genmate：宿主目录按 `SPECFLOW_HOST_DIR` 环境变量 > `%APPDATA%/openbitfun` > `%APPDATA%/genmate` 探测，skill 与小应用安装都遵循该规则。
 
 ## 源码运行与打包
 
