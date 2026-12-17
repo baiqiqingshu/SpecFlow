@@ -11,7 +11,7 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("SpecFlow 研发工作台")]
 [assembly: AssemblyProduct("SpecFlow")]
-[assembly: AssemblyVersion("0.8.1.0")]
+[assembly: AssemblyVersion("0.8.2.0")]
 
 static class Program
 {

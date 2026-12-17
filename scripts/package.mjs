@@ -70,6 +70,8 @@ writeFileSync(join(stage, 'README.txt'), `SpecFlow ${version} 快速开始（Win
 4. 停止服务：SpecFlow.exe --stop    环境自检：SpecFlow.exe --doctor\r
    日志：logs\\specflow.log\r
 5. 命令行：node app\\cli.mjs list\r
+6. 内网使用 OpenBitFun/GenMate：见 docs\\Agent部署说明书.md 第 5.0 节「原生一键执行」。\r
+   在本机宿主一次性授权并配置后，点「执行」就打开主对话区，左侧保留会话历史；无需粘贴指令或打开小应用。\r
 \r
 目录说明：app 编译产物；bridge Python 文件转接层；skills 内置技能；openbitfun OpenBitFun 小应用；\r
 demo 示例种子；docs 使用文档；data 运行后生成（升级时请保留）。\r

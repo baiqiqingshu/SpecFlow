@@ -22,6 +22,10 @@ export async function build(out = join(root, 'dist', 'app')) {
     .replace(/[ \t]*<link\s+rel="stylesheet"\s+href="[^"]+\.css"\s*>\r?\n?/g, '')
     .replace(/[ \t]*<script\s+type="module"\s+src="[^"]+"\s*><\/script>\r?\n?/, '  <link rel="stylesheet" href="app.css">\n  <script type="module" src="app.js"></script>\n'))
   copyFileSync(join(root, 'web', 'favicon.svg'), join(out, 'web', 'favicon.svg'))
+  for (const size of [32, 48, 64]) {
+    const icon = `favicon-${size}.png`
+    copyFileSync(join(root, 'web', icon), join(out, 'web', icon))
+  }
   copyFileSync(join(root, 'workflows.json'), join(out, 'workflows.json'))
   copyFileSync(join(root, 'install-sf.mjs'), join(out, 'install-sf.mjs'))
   copyFileSync(join(root, 'launcher', 'service-log.mjs'), join(out, 'service-log.mjs'))

@@ -1,4 +1,4 @@
-// 生成 SpecFlow 图标「流程节点」：launcher/icon.ico（16–256 多尺寸）、launcher/icon.svg、web/favicon.svg。
+// 生成 SpecFlow 图标「流程节点」：Windows 多尺寸 ICO、SVG 和浏览器 PNG。
 // 用法：node scripts/make-icon.mjs [预览.png [尺寸=256 [放大倍数=1]]]
 import {writeFileSync} from 'node:fs'
 import {deflateSync} from 'node:zlib'
@@ -10,7 +10,7 @@ const root = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const RADIUS = 8
 const STOPS = [[0, '#334155'], [1, '#0f172a']]
 const PATH = 'M9 8.5V12.5Q9 15 11.5 15H18.5Q21 15 21 17.5V21.5'
-const STROKE = 2.4
+const STROKE = 3.2
 const DOTS = [[9, 8.5, 3, '#fff'], [15, 15, 2.1, '#fff'], [21, 21.5, 3.2, '#34d399']]
 // 140° 线性渐变（与 CSS 一致：方向 (sin, -cos)，渐变线覆盖整个方块）
 const th = 140 * Math.PI / 180, gx = Math.sin(th), gy = -Math.cos(th), half = 15 * (Math.abs(gx) + Math.abs(gy))
@@ -116,8 +116,12 @@ function dib(size, rgba) {
 {
   writeFileSync(join(root, 'launcher', 'icon.svg'), svg)
   writeFileSync(join(root, 'web', 'favicon.svg'), svg)
-  const sizes = [16, 24, 32, 48, 64, 128, 256]
-  const images = sizes.map(s => { const rgba = render(s); return s === 256 ? png(s, rgba) : dib(s, rgba) })
+  const sizes = [16, 20, 24, 32, 40, 48, 64, 128, 256]
+  const images = sizes.map(s => {
+    const rgba = render(s)
+    if ([32, 48, 64].includes(s)) writeFileSync(join(root, 'web', `favicon-${s}.png`), png(s, rgba))
+    return s === 256 ? png(s, rgba) : dib(s, rgba)
+  })
   const dir = Buffer.alloc(6 + 16 * sizes.length)
   dir.writeUInt16LE(1, 2); dir.writeUInt16LE(sizes.length, 4)
   let offset = dir.length
@@ -128,7 +132,7 @@ function dib(size, rgba) {
     offset += images[i].length
   })
   writeFileSync(join(root, 'launcher', 'icon.ico'), Buffer.concat([dir, ...images]))
-  console.log('已生成 launcher/icon.ico、launcher/icon.svg、web/favicon.svg')
+  console.log('已生成 Windows ICO、SVG 和浏览器 PNG')
 }
 if (process.argv[2]) {
   const size = Number(process.argv[3]) || 256, z = Number(process.argv[4]) || 1

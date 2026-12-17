@@ -1,5 +1,5 @@
 const stateName = {pending:'待领取', claimed:'已领取', running:'执行中', done:'已完成', failed:'失败'}
-const targetName = {session:'主会话', miniapp:'小应用'}
+const targetName = {session:'主会话领取', miniapp:'小应用', native:'原生会话'}
 const skillState = {installed:'已安装', updated:'已更新（旧版已备份）', unchanged:'已是最新', failed:'失败'}
 const fmt = t => t ? new Date(t).toLocaleString('zh-CN', {hour12:false}) : '—'
 
@@ -10,8 +10,8 @@ export function render(el, ctx) {
   const roots = (s?.roots || []).filter(r => typeof r === 'string')
 
   el.innerHTML = `<div class="stack ob-root">
-    <div class="intro"><h2>OpenBitFun 集成</h2><div class="muted">在桌面端点击“执行”，任务进入待领取队列；到想执行的 OpenBitFun 主会话（如“小舟”或某个项目会话）发送“领取 SpecFlow 任务”，由该会话的 Agent 领取、执行并回报。小应用“SpecFlow 桥”后台会话为可选方式。</div></div>
-    <section class="card ob-card" data-part="claim"><h2>主会话领取（推荐）</h2>
+    <div class="intro"><h2>OpenBitFun 集成</h2><div class="muted" data-slot="native">正在读取原生会话配置…</div></div>
+    <section class="card ob-card" data-part="claim"><h2>主会话手动领取</h2>
       <ol class="ob-steps">
         <li>在 SpecFlow 点击“执行”，任务加入待领取队列（弹框会给出领取指令）。</li>
         <li>打开想执行的 OpenBitFun 会话（助手“小舟”或某个项目工作区下的会话），发送下面的领取指令，或只说“领取 SpecFlow 任务”。</li>
@@ -37,7 +37,7 @@ export function render(el, ctx) {
     </section>
     <section class="card ob-card"><div class="toolbar"><h2>任务队列</h2><button type="button" data-act="clear">清理已完成</button></div><div data-slot="tasks" class="muted">加载中…</div></section>
     <section class="card ob-card"><h2>使用说明</h2><ol class="ob-steps">
-      <li><b>主会话领取（默认）</b>：点击“执行”→ 在目标 OpenBitFun 会话发送“领取 SpecFlow 任务”→ Agent 在该会话内执行。会话在 OpenBitFun 主会话列表中，可正常介入、查看历史。未领取的任务保留 24 小时。</li>
+      <li>未启用原生执行时，任务默认进入待领取队列，保留 24 小时。在目标 OpenBitFun 会话发送“领取 SpecFlow 任务”，即可在主对话区执行和查看历史。</li>
       <li>会话工作区若不是任务的项目目录，Agent 会用绝对路径读写项目文件；在项目会话中领取则可直接用相对路径。</li>
       <li>安装 <code>sf-desktop</code> 后，Agent 可用 <code>node cli.mjs status/items/note/report</code> 更新需求状态、追加进度，用 <code>tasks report</code> 回报结果。</li>
       <li><b>小应用后台会话（可选）</b>：导入并打开“SpecFlow 桥”后，“执行”弹框中可改用“小应用后台会话”；任务由小应用轮询领取，直接启动一个助手 Agent 会话并立即开始执行，会话显示在右下角悬浮助手气泡中（可随时输入补充指令介入）；OpenBitFun 2.0 走普通助手会话，1.0.13 为小应用自有会话（不在主会话列表，需在小应用里点“打开会话”）。小应用顶部“新建会话”可手动启动助手会话。</li>
@@ -62,12 +62,13 @@ export function render(el, ctx) {
     const list = last?.tasks || []
     slot('tasks').className = list.length ? '' : 'muted'
     slot('tasks').innerHTML = list.length ? `<table class="ob-table"><thead><tr><th>任务</th><th>方式</th><th>状态</th><th>创建</th><th>会话</th><th>说明</th></tr></thead><tbody>${list.map(t =>
-      `<tr><td>${esc(t.title)}${t.code ? ` <span class="muted">${esc(t.code)}</span>` : ''}</td><td>${esc(targetName[t.target] || '—')}</td><td><span class="ob-state" data-state="${esc(t.state)}">${esc(stateName[t.state] || t.state)}</span></td><td>${esc(fmt(t.createdAt))}</td><td>${t.sessionId ? `<code title="${esc(t.sessionId)}">${esc(t.sessionId.slice(0, 10))}</code>` : '—'}</td><td class="muted">${esc(t.message || '')}</td></tr>`).join('')}</tbody></table>`
+      `<tr><td>${esc(t.title)}${t.code ? ` <span class="muted">${esc(t.code)}</span>` : ''}</td><td>${esc(targetName[t.target] || '—')}</td><td><span class="ob-state" data-state="${esc(t.state)}">${esc(t.target==='native'&&t.state==='pending'?'待宿主确认':stateName[t.state]||t.state)}</span></td><td>${esc(fmt(t.createdAt))}</td><td>${t.sessionId ? `<code title="${esc(t.sessionId)}">${esc(t.sessionId.slice(0, 10))}</code>` : '—'}</td><td class="muted">${esc(t.message || '')}</td></tr>`).join('')}</tbody></table>`
       : '暂无任务。点击“执行”后会出现在这里。'
   }
   const poll = async () => {
     try {
       last = await api('bridgeStatus')
+      slot('native').textContent = last.nativeEnabled ? '已配置原生执行：点击“执行”会把任务直接派发到 OpenBitFun 主对话区，不需要小应用或复制指令。' : '未启用原生执行。可按《Agent 部署说明书》完成一次性授权，或使用下方的手动领取。'
       renderStatus()
       renderTasks()
     } catch (e) { slot('status').textContent = `读取失败：${e.message}` }

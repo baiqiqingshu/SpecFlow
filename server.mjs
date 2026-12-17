@@ -8,6 +8,7 @@ import {appRoot, homeDir, dataDir, isRelease, config} from './core/config.mjs'
 import {ensureDemo} from './demo.mjs'
 import {handleBridge} from './core/bridge.mjs'
 import {installMiniappToHost} from './core/install.mjs'
+import {executeNative,nativeEnabled} from './core/openbitfun-native.mjs'
 
 const appDir=appRoot()
 let archive
@@ -74,6 +75,10 @@ const server=createServer(async(req,res)=>{
         send(200,{result:'bye'})
         return setTimeout(()=>process.exit(0),100)
       }
+      if(!lan&&action==='bridgeEnqueue'&&data?.target==='session'&&nativeEnabled()){
+        return send(200,{result:await executeNative(data)})
+      }
+      if(action==='bridgeStatus') return send(200,{result:{...dispatch(action,data),nativeEnabled:!lan&&nativeEnabled()}})
       return send(200,{result:dispatch(action,data)??null})
     }
     if(url.pathname.startsWith('/bridge/')){

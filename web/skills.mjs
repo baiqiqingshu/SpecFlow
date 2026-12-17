@@ -75,7 +75,7 @@ export function render(el, ctx) {
         <button type="button" id="targetToggle" class="sk-combo-btn" tabindex="-1" aria-label="展开目标列表" aria-controls="targetList" aria-expanded="false">${chevron}</button>
         <div class="sk-pop" id="targetPop" hidden><div id="targetList" role="listbox" aria-labelledby="targetLabel"></div><div class="sk-pop-foot" id="targetFoot" aria-live="polite"></div></div></div></div>
     <div id="description"></div><textarea id="command" aria-label="指令预览" rows="10" readonly></textarea>
-    <div class="row"><button id="copy" class="primary">复制指令</button><button id="run" title="发送到 OpenBitFun 小应用执行">在 OpenBitFun 执行</button><button id="select">全选</button><button id="preview">预览上下文</button><button id="opendoc" type="button">打开</button></div></section>
+    <div class="row"><button id="copy" class="primary">复制指令</button><button id="run">在 OpenBitFun 执行</button><button id="select">全选</button><button id="preview">预览上下文</button><button id="opendoc" type="button">打开</button></div></section>
     <div id="context" class="stack" aria-live="polite"></div></div></div></div>`
 
   // —— 安装命令 ——

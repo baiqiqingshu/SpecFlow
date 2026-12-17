@@ -1,5 +1,5 @@
 // OpenBitFun 桥接：SpecFlow 桌面端 → OpenBitFun 小应用的任务通道。
-// 任务有两种目标：session（默认，由 OpenBitFun 主会话经 CLI `tasks claim` 领取）与 miniapp（由“SpecFlow 桥”小应用轮询）。
+// session 由 CLI 领取，miniapp 由小应用轮询，native 由 OpenBitFun 外部控制直接执行。
 // dispatch 动作：bridgeEnqueue / bridgeStatus / bridgeInfo / bridgeClear；HTTP：server.mjs 将 /bridge/* 转交 handleBridge
 // （ping / poll[仅 miniapp] / claim[session] / list[session] / report）。
 import {randomBytes,randomUUID,timingSafeEqual} from 'node:crypto'
@@ -23,19 +23,21 @@ function load(){
   state={token:fresh?randomBytes(24).toString('base64url'):saved.token,tasks:Array.isArray(saved.tasks)?saved.tasks:[]}
   let changed=fresh
   for(const t of state.tasks) {
-    if(!TARGETS.includes(t.target)) {t.target='miniapp';changed=true} // 升级前的任务都是小应用任务
+    if(t.target!=='native'&&!TARGETS.includes(t.target)) {t.target='miniapp';changed=true} // 升级前的任务都是小应用任务
     if(t.target==='miniapp'&&t.state==='running'&&!t.sessionId) {t.state='pending';t.startedAt=0;changed=true}
   }
   if(changed) save()
   return state
 }
-function save(){
+function save(required=false){
   try {
     mkdirSync(dataDir(),{recursive:true})
     const tmp=file()+'.tmp'
     writeFileSync(tmp,JSON.stringify(state,null,2)+'\n',{mode:0o600})
     renameSync(tmp,file())
-  } catch { /* 落盘失败不影响内存通道 */ }
+  } catch(e) {
+    if(required) throw Error('无法保存原生任务，未继续提交。',{cause:e})
+  }
 }
 function prune(){
   const {tasks}=state
@@ -55,7 +57,7 @@ function lease(){
 const clip=(v,n)=>typeof v==='string'&&v?v.slice(0,n):undefined
 const pendingOf=target=>state.tasks.filter(t=>t.state==='pending'&&(!target||t.target===target))
 const OPEN=['pending','claimed','running']
-const brief=({prompt,...t})=>({...t,promptChars:prompt.length})
+const brief=({prompt,nativeBinding,...t})=>({...t,promptChars:prompt.length})
 // 按完整 id 或唯一前缀（≥6 位）查找
 function find(id){
   id=String(id||'')
@@ -66,23 +68,66 @@ function find(id){
   return list.length===1?list[0]:undefined
 }
 const wake=()=>{for(const w of [...waiters]) w()}
+const sameTask=(t,{prompt,code,workflow,cwd})=>t.prompt===prompt&&t.code===clip(code,60)&&t.workflow===clip(workflow,60)&&t.cwd===clip(cwd,500)
 
-export function enqueue({title,prompt,workflow,code,project,cwd,mode,target}={}){
+function enqueueTask({title,prompt,workflow,code,project,cwd,mode,target}={},nativeBinding){
   load()
   if(typeof prompt!=='string'||!prompt.trim()) throw Error('提示词不能为空')
   if(prompt.length>MAX_PROMPT) throw Error('提示词过长')
-  if(target!==undefined&&!TARGETS.includes(target)) throw Error('target 须为 session 或 miniapp')
+  if(!nativeBinding&&target!==undefined&&!TARGETS.includes(target)) throw Error('target 须为 session 或 miniapp')
   target=target||'session'
-  const same=state.tasks.find(t=>OPEN.includes(t.state)&&t.target===target&&t.prompt===prompt&&t.code===code&&t.workflow===workflow&&t.cwd===cwd)
+  const same=state.tasks.find(t=>OPEN.includes(t.state)&&t.target===target&&sameTask(t,{prompt,code,workflow,cwd}))
   if(same) return {id:same.id,duplicate:true,target,...counts()}
   lease()
   if(pendingOf().length>=MAX_PENDING) throw Error('待处理任务过多（上限 '+MAX_PENDING+'），请先领取处理或清理队列')
   const task={id:randomUUID(),title:clip(title,120)||clip(workflow,60)||'SpecFlow 任务',prompt,workflow:clip(workflow,60),code:clip(code,60),project:clip(project,60),cwd:clip(cwd,500),mode:mode==='project'||mode==='assistant'?mode:undefined,target,state:'pending',createdAt:Date.now(),updatedAt:Date.now()}
+  if(nativeBinding) task.nativeBinding=nativeBinding
+  const prev=nativeBinding?state.tasks.slice():null
   state.tasks.push(task)
   prune()
-  save()
+  try { save(Boolean(nativeBinding)) } catch(e) { state.tasks=prev;throw e }
   if(target==='miniapp') wake()
   return {id:task.id,target,...counts()}
+}
+export function enqueue(data){ return enqueueTask(data) }
+
+// Persist the task ID before the controller can start a turn. A lost response can
+// then be retried with the same ID, but never against a different grant or workspace.
+export function reserveNative(data,binding){
+  load()
+  lease()
+  const existing=state.tasks.find(t=>OPEN.includes(t.state)&&t.target==='native'&&sameTask(t,data))
+  if(existing){
+    if(existing.nativeBinding!==binding) throw Error('该任务已有原生提交记录，但授权或工作区已变更。请先到 OpenBitFun 核对原会话。')
+    return existing
+  }
+  const queued=state.tasks.find(t=>OPEN.includes(t.state)&&t.target!=='native'&&sameTask(t,data))
+  if(queued){
+    if(queued.target!=='session'||queued.state!=='pending') throw Error('该任务已有正在处理或等待小应用处理的记录。请先核对原任务，避免重复执行。')
+    queued.target='native'
+    queued.nativeBinding=binding
+    try { save(true) } catch(e) { queued.target='session';delete queued.nativeBinding;throw e }
+    return queued
+  }
+  return find(enqueueTask({...data,target:'native'},binding).id)
+}
+
+export function recordNative(task,{sessionId,turnId,state:next,message}){
+  const previous={...task}
+  if(sessionId) task.sessionId=sessionId
+  if(turnId) task.turnId=turnId
+  if(OPEN.includes(task.state)){
+    task.state=next
+    task.message=message
+    task.updatedAt=Date.now()
+    if(next==='running') task.startedAt ||= task.updatedAt
+    if(next==='failed') task.finishedAt=task.updatedAt
+  }
+  try { save(true) } catch(e) {
+    for(const key of Object.keys(task)) if(!Object.hasOwn(previous,key)) delete task[key]
+    Object.assign(task,previous)
+    throw e
+  }
 }
 function counts(){
   return {pending:pendingOf().length,pendingSession:pendingOf('session').length,pendingMiniapp:pendingOf('miniapp').length}
@@ -93,7 +138,7 @@ export function retarget({id,target}={}){
   if(!TARGETS.includes(target)) throw Error('target 须为 session 或 miniapp')
   const task=find(id)
   if(!task) throw Error('任务不存在')
-  if(task.state!=='pending') throw Error('任务已被领取，无法改派')
+  if(task.target==='native'||task.state!=='pending') throw Error('任务已提交或已被领取，无法改派')
   task.target=target;task.createdAt=task.updatedAt=Date.now()
   save()
   if(target==='miniapp') wake()
@@ -107,7 +152,7 @@ export function claim({id,by}={}){
   if(id){
     task=find(id)
     if(!task) throw Error('任务不存在')
-    if(task.target!=='session') throw Error('该任务属于小应用后台会话，不能在主会话领取')
+    if(task.target!=='session') throw Error('该任务不是主会话待领取任务')
     if(task.state==='done'||task.state==='failed') throw Error('任务已结束：'+task.state)
   } else task=pendingOf('session')[0]
   if(!task) return null
@@ -140,7 +185,7 @@ export function clear(){
   load()
   const before=state.tasks.length
   const old=Date.now()-6*3600*1000
-  state.tasks=state.tasks.filter(t=>t.state==='pending'||(t.state==='running'||t.state==='claimed')&&(t.updatedAt||0)>old)
+  state.tasks=state.tasks.filter(t=>t.state==='pending'||(t.state==='running'||t.state==='claimed')&&(t.target==='native'||(t.updatedAt||0)>old))
   save()
   return {removed:before-state.tasks.length}
 }

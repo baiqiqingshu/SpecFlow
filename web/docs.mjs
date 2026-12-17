@@ -91,10 +91,11 @@ export function recommend(flows, item, docName = '', path = '', files = null) {
     .sort((a,b) => b.score-a.score || a.i-b.i)
 }
 
-// 执行：默认入队为“主会话领取”（target=session），弹出领取指令对话框；connected 时可改派给小应用（启动助手会话）。
+// 原生执行启用时直接打开 OpenBitFun；否则保留原来的领取流程。
 export async function sendBridge(ctx, w, code, item, prompt, target = 'session') {
   const project = item?.type === 'project' ? item.code : item?.projectIds?.[0] || ''
   const res = await ctx.api('bridgeEnqueue',{title:`${w.title} · ${code}`, prompt:prompt || buildCommand(w,code,ctx.s,null), workflow:w.id, code, project, target})
+  if (res?.native) return ctx.toast(res.opened ? '已派发到 OpenBitFun 原生会话' : '已派发，但未能打开窗口；请在 OpenBitFun 左侧列表查看')
   if (target === 'miniapp') return ctx.toast(`已发送到 OpenBitFun 小应用，队列 ${res?.pendingMiniapp ?? res?.pending ?? '—'}`)
   claimDialog(ctx, res || {})
 }
@@ -922,8 +923,8 @@ export function mountSide(host, ctx, subject, path) {
     try {
       const b = await ctx.api('bridgeStatus')
       const wait = b?.pendingSession ?? 0
-      on = b?.connected || wait ? '1' : '0'
-      text = `待领取 ${wait}${b?.connected ? ` · 小应用已连接，队列 ${b.pendingMiniapp ?? 0}` : ' · 在 OpenBitFun 会话发送“领取 SpecFlow 任务”'}`
+      on = b?.nativeEnabled || b?.connected || wait ? '1' : '0'
+      text = b?.nativeEnabled ? '已配置原生执行 · 无需手动领取' : `待领取 ${wait}${b?.connected ? ` · 小应用已连接，队列 ${b.pendingMiniapp ?? 0}` : ' · 在 OpenBitFun 会话发送“领取 SpecFlow 任务”'}`
     } catch {}
     if (!bridgeBox.isConnected) return
     bridgeBox.dataset.on = on

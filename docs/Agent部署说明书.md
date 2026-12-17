@@ -1,6 +1,6 @@
-# SpecFlow 0.8.1 · 内网 Agent 部署说明书
+# SpecFlow 0.8.2 · 内网 Agent 部署说明书
 
-本文面向内网环境中的自动化 Agent：按步骤执行即可完成 SpecFlow 的解压、启动、skill 安装、OpenBitFun（内网换皮名 **genmate**）小应用安装与联调验证。所有命令为 PowerShell。发布包根目录下称「解压目录」，示例用 `D:\SpecFlow`，请替换为实际路径。
+本文供内网用户、管理员和部署 Agent 使用。若希望在 SpecFlow 点「执行」后直接打开 OpenBitFun 原生会话，按 [第 5.0 节](#50-原生一键执行)做一次授权即可；不需要安装或打开「SpecFlow 桥」来传任务。所有命令为 PowerShell。下文的 `D:\SpecFlow` 代表实际解压目录。
 
 ## 1. 前置条件
 
@@ -44,11 +44,11 @@ Get-ChildItem "$env:LOCALAPPDATA\GenMate","$env:LOCALAPPDATA\OpenBitFun" -Filter
 
 ```powershell
 # 1) 校验 SHA256（与 .zip.sha256 文件内容对比）
-Get-FileHash -Algorithm SHA256 -LiteralPath .\SpecFlow-0.8.1-win-x64.zip
-Get-Content .\SpecFlow-0.8.1-win-x64.zip.sha256
+Get-FileHash -Algorithm SHA256 -LiteralPath .\SpecFlow-0.8.2-win-x64.zip
+Get-Content .\SpecFlow-0.8.2-win-x64.zip.sha256
 
 # 2) 解压到可写本地目录（可含中文/空格）；不要解压到业务仓库，也不要在压缩包内直接运行
-Expand-Archive .\SpecFlow-0.8.1-win-x64.zip -DestinationPath D:\
+Expand-Archive .\SpecFlow-0.8.2-win-x64.zip -DestinationPath D:\
 ```
 
 哈希不一致不要继续部署，重新获取发布包。
@@ -79,7 +79,7 @@ cd D:\SpecFlow
 - Agent 仅启动服务：`$p = Start-Process -FilePath (Join-Path $PWD 'SpecFlow.exe') -ArgumentList '--no-open','--quiet' -PassThru`；用 `$p.WaitForExit(45000)` 只等待启动器，检查 `$p.ExitCode`，再用 `node app\cli.mjs tasks list` 验证是这套实例（不领取任务）。不要用会等待后台服务的 `Start-Process -Wait`。
 - 启动器直接运行实际 Node 可执行文件，不经 `cmd.exe`；日志 `logs\specflow.log` 记录 Node 的启动 PID、异常与正常可观测的退出。服务没就绪时另看 `logs\launcher.log`；窗口打不开但服务在线时，可直接访问 `http://127.0.0.1:42731/`。
 - 修改 `config.json` 后先 `--stop` 再重新启动。
-- 数据在 `data/`（规格仓连接、示例仓、bridge 令牌），升级保留该目录即可。
+- 数据在 `data/`（规格仓连接、示例仓、任务队列及本机令牌）。升级前先停止旧实例，保留 `data/` 和本机 `config.json`。不要把这些文件随发布包分发。
 
 ## 4. 用户级 skill 安装
 
@@ -104,7 +104,58 @@ node app\install-sf.mjs --global
 
 验证：在 genmate 中**新开一个会话**，输入 `/sf` 应能唤出技能。若新会话未加载到 skill，明确让 Agent 读取安装内容中指定的 `SKILL.md`（`%APPDATA%\genmate\skills\sf\SKILL.md` 与 `sf-desktop\SKILL.md`）。
 
-## 5. 小应用安装与启动
+## 5. 原生执行与可选小应用
+
+### 5.0 原生一键执行
+
+**一次配置，之后只点「执行」。** SpecFlow 与 OpenBitFun/GenMate 须在同一台电脑运行，宿主须提供「外部控制」和本机 `/v1` 接口。OpenBitFun 1.0.13 提供此入口；内网 GenMate 若无该入口，请使用第 6.2 节的手动领取。这里的「内网部署」指在内网电脑上部署本机工作台，不是把端口开放到局域网；`SPECFLOW_HOST=0.0.0.0` 模式不启用原生派发。
+
+**一、在宿主授权一次**
+
+1. 打开 OpenBitFun/GenMate 的 **设置 → 工具与集成 → 浏览器与桌面控制**，在右侧页面滚动到底部，找到「外部控制」并启用 **「本机 HTTP 访问」**。不是「外部导入」，也不需要打开上面的「允许桌面控制」。记下 API 地址的端口，默认 `38371`，与 SpecFlow 自身的 `42731` 不同。
+2. 「集成名称」填 `SpecFlow`。「授权工作区」下拉可能默认选中多个，先取消无关选项，只保留要测试的本机项目工作区。「网页来源」留空。
+3. 点 **「创建令牌」**。从出现的「访问令牌」一栏复制 `obf_…`，不要复制 API 地址。令牌只显示一次；不要截图、发到聊天、放进共享盘或写进发布包。
+
+**二、把令牌交给本机 SpecFlow**
+
+将令牌保存到解压目录的 `data\openbitfun-controller.token`，纯文本、只存令牌；源码运行时改为 `.local\openbitfun-controller.token`。目录只允许本机授权用户访问。也可以复制后在解压目录直接执行以下命令，令牌不会打印，也不会进入命令历史：
+
+```powershell
+Set-Location -LiteralPath 'D:\SpecFlow'  # 替换为实际解压目录
+$token = ([string](Get-Clipboard -Raw)).Trim()
+try {
+    if ($token -notmatch '^obf_[0-9a-fA-F]{64}$') { throw '请先复制宿主的访问令牌。' }
+    $api = 'http://127.0.0.1:38371/v1'  # 自定义端口时替换
+    $granted = Invoke-RestMethod "$api/workspaces" -Headers @{ Authorization = "Bearer $token" } -TimeoutSec 5
+    $granted.workspaces | Select-Object name, id
+    $dir = New-Item -ItemType Directory -Path '.\data' -Force
+    [IO.File]::WriteAllText((Join-Path $dir.FullName 'openbitfun-controller.token'), $token)
+} finally {
+    Remove-Variable token -ErrorAction SilentlyContinue
+}
+```
+
+在现有 `config.json` 的 `openbitfun` 对象中加入 `native`，保留其他配置。下例仅使用原生会话，所以关闭了小应用自动安装：
+
+```json
+{
+  "openbitfun": {
+    "enabled": true,
+    "autoSync": false,
+    "native": { "enabled": true, "port": 38371 }
+  }
+}
+```
+
+只授权一个工作区时，SpecFlow 自动选中它。如果确实授权了多个，填 `native.workspaceId` 固定一条；多项目部署可改用 `native.workspaces`，例如 `"workspaces": {"ROOM": "<OpenBitFun 工作区 ID>"}`。`ROOM` 是 SpecFlow 的项目编号，值是上面命令返回的 `id`，不是工作区名。配置了映射但没有项目匹配时，应用不会猜测或派发。令牌泄露或不再使用时，请在宿主撤销该令牌。
+
+**三、试跑并确认历史**
+
+1. 保持宿主运行，重启这套 SpecFlow：先 `.\SpecFlow.exe --stop`，再双击 `SpecFlow.exe`。在「OpenBitFun 集成」页确认看到「已配置原生执行」。这只说明配置已启用，不代表已经提交任务。
+2. 在示例或测试需求上点「执行」。不需要复制领取指令，也不需要打开小应用。OpenBitFun 应在中央主对话区打开普通会话，并在左侧目标工作区下出现该任务；需要工具审批时仍由宿主提示。
+3. 切换到别的会话，再从左侧打开这条任务会话，确认能够看到历史并继续。旧的小应用私有会话不会自动移入左侧列表。
+
+如果提交超时，对同一个任务再点「执行」：SpecFlow 沿用原任务 ID，不会另开会话。不要同时用小应用或手动领取重复执行。
 
 ### 5.1 自动安装/更新（默认，推荐）
 
@@ -127,7 +178,7 @@ SpecFlow「OpenBitFun 集成」页 →「备选：生成导入包并打开文件
 
 ### 5.4 会话可见性
 
-- **1.0.13**：`app.agent.run` 创建小应用私有会话；就算不传 `appDataWorkspace`、使用当前项目工作区，仍不会进入左侧会话历史。使用任务「打开会话」或右下角气泡继续。若需要主会话历史，请在目标工作区的普通会话里使用默认的「主会话领取」。
+- **1.0.13**：`app.agent.run` 创建小应用私有会话；就算不传 `appDataWorkspace`、使用当前项目工作区，仍不会进入左侧会话历史。使用任务「打开会话」或右下角气泡继续。需要主会话历史时，用上节的原生执行，或手动在普通会话中领取。
 - **2.0**：检测到 `app.chat.open` + `app.chat.sendMessage` 后走普通助手会话；本轮没有 2.0 客户端实测。
 
 也可从任务「打开会话」进入右下角悬浮气泡介入（气泡输入即向同一会话补充指令）。已知限制：1.0.13 独立窗口下复用旧会话可能因宿主路径 `\\?\` 规范化差异报 workspace 不匹配，气泡补充指令会自动降级为新建会话。
@@ -149,10 +200,11 @@ node app\cli.mjs tasks report <id> --state failed --message "失败原因"
 
 CLI 经本机服务通信，端口取 `SPECFLOW_PORT` 或 config.json。未领取任务保留 24 小时。
 
-### 6.2 两种执行方式
+### 6.2 三种执行方式
 
-- **主会话领取（默认，推荐）**：SpecFlow 点「执行」→ 任务入待领取队列（target=session）→ 在 genmate 任意主会话发送「领取 SpecFlow 任务」，该会话的 Agent 运行 `tasks claim` 领取并在当前会话执行、`tasks report` 回报。
-- **小应用后台会话**：「执行」弹框中选「改用小应用后台会话」（target=miniapp）→ 小应用轮询领取并直接启动助手会话执行，气泡中可介入。小应用顶部「新建会话」可手动启动一个助手会话（不回报 SpecFlow），用于验证链路。
+- **原生一键执行**：完成第 5.0 节后，点「执行」就新建宿主项目会话并运行。会话在主对话区打开，左侧保留历史。
+- **主会话手动领取（未启用原生执行时）**：点「执行」后到目标项目的普通会话发送「领取 SpecFlow 任务」。Agent 用 `tasks claim` 领取并在当前会话执行，再用 `tasks report` 回报。
+- **小应用后台会话（可选）**：未启用原生执行时，可在领取弹框选择「改用小应用」。小应用轮询任务并启动会话，可在右下角气泡介入。1.0.13 的此类会话不进入左侧原生列表。
 
 ### 6.3 调试手段
 
@@ -170,6 +222,11 @@ node D:\SpecFlow\app\server.mjs
 
 | 现象 | 原因与处理 |
 | --- | --- |
+| 找不到「外部控制」 | 先到「浏览器与桌面控制」页底部；内网宿主若未提供该功能，使用主会话手动领取 |
+| 令牌无效／未授权 | 确认复制的是「访问令牌」而非 API 地址，已保存到当前实例的数据目录；检查宿主端口、令牌是否撤销及项目授权 |
+| 找不到授权工作区 | 检查令牌的授权范围；多工作区时用返回的工作区 `id` 配置 `native.workspaceId` 或 `native.workspaces` |
+| 仍然弹出「复制领取指令」 | 检查是否打开了新版本工作台，`native.enabled` 是否为 `true`，改配置后是否重启，是否误用了局域网模式 |
+| 已派发，但没有自动切换窗口 | 在 OpenBitFun 左侧目标工作区查找同名会话；不要另外领取同一任务 |
 | 端口被占用 | 改 `config.json` 的 `port`，或 `SpecFlow.exe --stop` 后重试 |
 | 「未检测到宿主」/ skipped | `%APPDATA%\openbitfun` 与 `%APPDATA%\genmate` 都不存在：确认 genmate 已安装并至少运行过一次；非默认位置用环境变量 `SPECFLOW_HOST_DIR` 显式指定 |
 | 打开小应用报 `Compiled HTML not found` | 小应用目录缺 `compiled.html`：在集成页重新执行「安装/更新到 OpenBitFun」（会写入占位文件） |
@@ -185,4 +242,4 @@ node D:\SpecFlow\app\server.mjs
 
 - **不**把 SpecFlow 桌面端（Web 工作台）整体集成进小应用：小应用无本地端口、`net.fetch` 拦截回环地址、窗口尺寸与路由受限，三栏工作台/编辑器/静态资源体验会退化；桌面端已有独立窗口（Edge/Chrome app 模式）。
 - **不**提供两版小应用：桥接版与全功能版会重复维护会话桥接、轮询、权限与宿主版本兼容（1.0.13 与 2.0 差异大），内网升级成本翻倍。
-- 推荐形态：保持一个「SpecFlow 桥」小应用（任务轮询 + 启动助手会话 + 气泡介入）+ 主会话领取（默认）；桌面端继续用独立窗口打开 `http://127.0.0.1:42731/`。若后续要“应用内嵌工作台”，用桌面端窗口的 WebView/浏览器打开该地址，不放进小应用。
+- 推荐形态：独立的 SpecFlow 工作台负责管理需求；宿主支持外部控制时用原生一键执行，不支持时用主会话手动领取。保留一个可选的「SpecFlow 桥」用于后台助手，不用它保存主会话历史。

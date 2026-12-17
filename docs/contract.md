@@ -95,6 +95,8 @@ API 只允许本机同源 POST，请求头 `X-SpecFlow: 1`。默认监听 `127.0
 
 宿主根目录按 `SPECFLOW_HOST_DIR` → 已存在的 `%APPDATA%/openbitfun` → 已存在的 `%APPDATA%/genmate` → 默认 openbitfun 探测。`node cli.mjs miniapp install` 先验证当前实例的 `/bridge/ping`（`auth:true`），再调用 `installMiniappHost`。1.0.13 的小应用会话是宿主隐藏会话，不进左侧会话历史；主会话领取不受影响。
 
+本机模式下，配置 `openbitfun.native.enabled:true` 后，工作台的 `bridgeEnqueue`（`target=session`）转由桌面外部控制处理。服务端仅访问 `127.0.0.1:<端口>/v1`，从实例数据目录的 `openbitfun-controller.token` 读取独立授权凭据。`/workspaces` 确认授权工作区后，持久化 `target=native` 与任务 ID，再以 ID 作为幂等键调用 `POST /turns`；收到会话和回合 ID 后调用 `POST /turns/{id}/open`。返回 `{native:true, opened}` 区分提交成功与窗口是否成功唤起。不自动回退、不会把任务交给小应用或手动领取；原生任务仍可用 `tasks report` 回报。
+
 ## 上下文（context）
 
 `context({code})` 返回 `selected, indexes, templates, rules, specs, documents, requirements, projects, …`：
