@@ -5,6 +5,7 @@ import {render as issues} from './issues.mjs'
 import {render as help} from './help.mjs'
 import {render as bitfun} from './openbitfun.mjs'
 import {render as skills} from './skills.mjs'
+import {confirmDialog, dialogOpen} from './ui.mjs'
 
 const $ = id => document.getElementById(id)
 const view = $('view')
@@ -67,9 +68,9 @@ async function copy(text) {
   toast('已复制到剪贴板')
   return true
 }
-let guard
+let guard, checkingGuard = false
 function beforeLeave(event) {
-  const g = guard?.()
+  const g = guard?.({unloading:true})
   if (g === false || g?.then) {
     event.preventDefault()
     event.returnValue = true
@@ -119,6 +120,7 @@ function localDoc(old,path,text) {
 function merge(data,res,items=true) {
   if (!res) return
   if (data.op === 'doc' && s.files) s.files[data.path] = localDoc(s.files[data.path],data.path,data.text)
+  if (data.op === 'docDelete' && s.files) delete s.files[data.path]
   if (data.op === 'asset' && res.updatedRefs || data.op === 'upsert' && !data.item?.id && ['project','ar','issue'].includes(res.item?.type)) { filesDirty = true; syncTries = 0; scheduleSync() }
   if (!items) return
   if (data.op === 'delete') {
@@ -144,18 +146,19 @@ function scheduleSync() {
   syncTimer = setTimeout(syncMeta,300)
 }
 async function syncMeta() {
-  if (pending) return scheduleSync()
+  if (pending || dialogOpen()) return scheduleSync()
   const mine = s
   try {
     const n = await api('state')
     if (s !== mine) return
+    if (dialogOpen()) return scheduleSync()
     if (pending || n.head !== s.head) { if (++syncTries < 4) scheduleSync(); return }
     for (const k of ['log','diff','dirty','unpushed','unpushedAll','ahead','branches','serverStale']) s[k] = n[k]
     if (filesDirty) s.files = n.files
     s.stale = false
     updateUnpushed()
     updateServerStale()
-    const busy = /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName) || view.querySelector('.sd-st,dialog[open]')
+    const busy = /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName) || view.querySelector('.sd-st,.is-editing')
     if (!busy && (page === 'git' || filesDirty && ['templates','needs','projects','issues'].includes(page))) render()
     filesDirty = false
   } catch {}
@@ -184,9 +187,18 @@ async function refresh(source) {
   render()
 }
 function allow(retry) {
+  if (checkingGuard) return false
   const g = guard?.()
   if (g?.then) {
-    g.then(ok => { if (ok !== false) retry() })
+    const source = view.firstChild
+    checkingGuard = true
+    g.then(ok => {
+      checkingGuard = false
+      if (ok !== false && source === view.firstChild) retry()
+    }, err => {
+      checkingGuard = false
+      toast(err.message)
+    })
     return false
   }
   return g !== false
@@ -331,8 +343,8 @@ function updateSyncMaster() {
     : '同步 master 并合并到当前分支'
 }
 async function syncMaster() {
-  if (!confirm('确认同步并合并 master 到当前分支？')) return
   const btn = $('sync-master')
+  if (!(await confirmDialog({title:'同步当前分支？', message:'将 master 合并到当前分支。', confirmLabel:'同步并合并'})) || !btn?.isConnected || btn.disabled) return
   btn.disabled = true
   btn.querySelector('span').textContent = '同步中…'
   try {
@@ -350,7 +362,7 @@ function closeAhead() {
   document.removeEventListener('pointerdown',outsideAhead)
 }
 function outsideAhead(e) {
-  if (!e.target.closest('#ahead-panel,#unpushed')) closeAhead()
+  if (!dialogOpen() && !e.target.closest('#ahead-panel,#unpushed')) closeAhead()
 }
 function toggleAhead() {
   if ($('ahead-panel')) { closeAhead(); return }
@@ -364,8 +376,8 @@ function toggleAhead() {
   document.body.append(panel)
   $('ahead-close').onclick = closeAhead
   $('push-now').onclick = async ()=>{
-    if (!confirm(`确认推送当前分支 ${s.branch} 到 origin？`)) return
     const btn = $('push-now')
+    if (!(await confirmDialog({title:'推送当前分支？', message:`将 ${s.branch} 推送到 origin。`, confirmLabel:'推送分支'})) || !btn.isConnected) return
     btn.disabled = true
     try {
       await api('push',{})
@@ -380,7 +392,7 @@ function toggleAhead() {
   document.addEventListener('pointerdown',outsideAhead)
   $('push-now').focus({preventScroll:true})
 }
-document.addEventListener('keydown',e=>{ if (e.key==='Escape') closeAhead() })
+document.addEventListener('keydown',e=>{ if (e.key==='Escape' && !dialogOpen()) closeAhead() })
 // 全局复制：任意 [data-copy-text]（web/ui.mjs copyIcon/codeTitle）点击即复制，捕获阶段拦截，不触发所在行的点击/双击
 for (const type of ['click','dblclick']) document.addEventListener(type,e=>{
   const c = e.target.closest?.('[data-copy-text]')
@@ -400,15 +412,18 @@ $('rail-toggle').onclick = () => {
   toggle.setAttribute('aria-label',toggle.title)
 }
 
-function submit(form,fn) {
+function submit(form,fn,{lockImmediately = true} = {}) {
+  let submitting = false
   form.onsubmit = async e => {
     e.preventDefault()
-    if (form.inert) return
+    if (submitting) return
     const data = Object.fromEntries(new FormData(form))
-    form.inert = true
-    try { await fn(data,e.submitter?.value) }
+    const lock = () => { form.inert = true }
+    submitting = true
+    if (lockImmediately) lock()
+    try { await fn(data,e.submitter?.value,lock) }
     catch(err) { toast(err.message) }
-    finally { form.inert = false }
+    finally { submitting = form.inert = false }
   }
 }
 function intro(title,detail) {
@@ -448,16 +463,18 @@ function git(el) {
   for (const button of el.querySelectorAll('.demo-command button')) button.onclick=()=>copy(button.previousElementSibling.textContent)
   if ($('first')) $('first').onclick=()=>go('projects')
   const labels = {open:'打开仓库并设置身份',init:'初始化仓库并创建首次提交',clone:'克隆仓库',switch:'切换分支',create:'创建并切换到个人分支',sync:'同步并合并到当前分支',push:'推送当前分支到 origin'}
-  for (const form of el.querySelectorAll('form')) submit(form,async (data,action)=>{
+  for (const form of el.querySelectorAll('form')) submit(form,async (data,action,lock)=>{
     if (action==='create') data = {branch:prefix+data.topic.trim()}
     if (action==='clone' && !data.url.trim()) throw Error('请填写远程地址')
     if (action==='open') delete data.url
     if (!data.root) data.head=s.head
-    if (!confirm(`确认${labels[action]}？\n${data.root || s.root}\n${data.user || data.branch || s.branch}\n${data.url || ''}`)) return
+    const message = [data.root || s.root, data.user || data.branch || s.branch, data.url].filter(Boolean).join('\n')
+    if (!(await confirmDialog({title:`${labels[action]}？`, message, confirmLabel:labels[action]})) || !el.isConnected) return
+    lock()
     try { await api(action,data) } finally { if(!data.root && el.isConnected) await reload() }
     if (data.root && el.isConnected) await refresh(el)
     toast('Git 操作完成')
-  })
+  }, {lockImmediately:false})
 }
 function settings(el,save) {
   el.innerHTML = `<div class="grid preferences">
@@ -469,7 +486,10 @@ function settings(el,save) {
   const prompt = $('prompt')
   const dirty = field => field.value !== field.defaultValue
   el.oninput = ()=>setGuard(dirty(rootsField) || [...prompt.querySelectorAll('input,textarea')].some(dirty)
-    ? ()=>confirm('放弃未保存的设置？') : null)
+    ? ({unloading = false} = {}) => unloading ? false
+      : confirmDialog({title:'放弃未保存的设置？', confirmLabel:'放弃修改', cancelLabel:'继续编辑', danger:true})
+        .then(ok => { if (ok && el.isConnected) setGuard(null); return ok })
+    : null)
   submit($('roots'),async ({roots})=>{
     const paths = roots.split(/\r?\n/).map(x=>x.trim()).filter(Boolean)
     const saved = await api('roots',{roots:paths})

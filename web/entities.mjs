@@ -1,4 +1,4 @@
-import { codeTitle } from './ui.mjs'
+import { codeTitle, confirmDialog } from './ui.mjs'
 import * as docs from './docs.mjs'
 
 let filterStatus = ''
@@ -250,19 +250,32 @@ export function render(el, ctx) {
     dialog.innerHTML = `<form class="en-stack"><h2 id="en-dialog-title">${h(name)}</h2>${fields}<div role="alert" class="en-warn"></div><div class="en-tools"><button type="button" data-action="cancel">取消</button><button type="submit" class="primary">保存</button></div></form>`
     root.append(dialog)
     const form = dialog.querySelector('form')
+    const submit = form.querySelector('[type=submit]')
     const state = () => JSON.stringify([...new FormData(form)])
     const initial = state()
-    const discard = () => !form.querySelector('[type=submit]').disabled && (state() === initial || confirm('放弃未保存的修改？'))
+    let confirming
+    const discard = ({unloading = false} = {}) => {
+      if (!dialog.open) return true
+      if (submit.disabled) return false
+      if (state() === initial) return true
+      if (unloading) return false
+      return confirming ||= confirmDialog({title:'放弃未保存的修改？', confirmLabel:'放弃修改', cancelLabel:'继续编辑', danger:true})
+        .then(ok => {
+          if (ok && dialog.open) dialog.close()
+          return ok
+        })
+        .finally(() => { confirming = null })
+    }
+    const dismiss = async () => { if (await discard() && dialog.open) dialog.close() }
     ctx.setGuard(discard)
-    dialog.oncancel = event => { if (!discard()) event.preventDefault() }
+    dialog.oncancel = event => { event.preventDefault(); dismiss() }
     dialog.onclose = () => { ctx.setGuard(null); dialog.remove() }
     form.querySelector('[data-action=cancel]').onclick = event => {
       event.stopPropagation()
-      if (discard()) dialog.close()
+      dismiss()
     }
     form.onsubmit = async event => {
       event.preventDefault()
-      const submit = form.querySelector('[type=submit]')
       if (submit.disabled) return
       submit.disabled = true
       try {
@@ -270,6 +283,7 @@ export function render(el, ctx) {
         const get = key => String(data.get(key) ?? '').trim()
         const change = payload(get, data, form)
         await ctx.save(change)
+        if (dialog.open) ctx.setGuard(null)
         dialog.close()
         if (change.item) ctx.go(change.item.type === 'project' ? 'projects' : 'needs', change.item.code)
         ctx.toast('已保存')

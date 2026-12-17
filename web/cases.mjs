@@ -1,4 +1,4 @@
-import {codeTitle} from './ui.mjs'
+import {codeTitle, confirmDialog, dialogOpen} from './ui.mjs'
 
 const results = {passed:'通过', failed:'失败', blocked:'阻塞'}
 const types = {project:'项目', ir:'IR', sr:'SR', ar:'AR', case:'用例', group:'分组'}
@@ -171,6 +171,7 @@ export function render(el,ctx) {
   const folded = new Set(restore?.folded)
   const locations = new Map()
   let selCode = target?.code || ''
+  let deleting = false
   function reindex() {
     ;({index,ars,stats,invalid,skipped,below,history,irOf,irs,projects,groupsOf,groupOf,subgroups,casesIn,rollup,groupTree,gUp,isUnder,gpath} = indexCases(s.items))
     if (target) target = index.get(target.code) || null
@@ -263,7 +264,7 @@ export function render(el,ctx) {
       ? button('new','',x,'add','sc-quick',false,'aria-label="新建用例" title="新建用例"') + button('newgroup','',x,'folder','sc-quick sc-quick2',false,'aria-label="新增分组" title="新增分组"')
       : isGroup ? `<span class="sc-ops">${button('newsub','',x,'folder','sc-op',false,'aria-label="新建子分组" title="新建子分组"')}${button('newin','',x,'add','sc-op',false,'aria-label="在此分组新建用例" title="在此分组新建用例"')}${moreBtn(x,'sc-op')}</span>`
       : test ? `<span class="sc-ops">${moreBtn(x,'sc-op')}</span>` : ''
-    li.innerHTML = `<div class="sc-node" data-kind="${x.type}" data-owner="${safe(isAR ? x.code : x.parent)}"><button type="button" class="sc-title" data-action="node" data-code="${safe(x.code)}" title="${safe(nodeTip(x))}" ${(test || isGroup) && !readonly ? `draggable="true" data-drag="${safe(x.code)}"` : ''}>
+    li.innerHTML = `<div class="sc-node" data-kind="${x.type}" data-owner="${safe(isAR ? x.code : x.parent)}"><button type="button" class="sc-title" data-action="node" data-code="${safe(x.code)}" title="${safe(nodeTip(x))}" ${(test || isGroup) && !readonly ? `draggable="true" data-drag="${safe(x.code)}" aria-keyshortcuts="Delete"` : ''}>
       ${codeTitle(x.code,x.title || '未命名',{pre:`<b>${types[x.type]}</b>`})}<small class="sc-info">${info}${warn(x)}</small></button>
       ${quick}${toggle}</div>`
     return li
@@ -282,7 +283,7 @@ export function render(el,ctx) {
     canvas.className = 'sc-canvas'
     canvas.tabIndex = 0
     canvas.setAttribute('role','region')
-    canvas.setAttribute('aria-label','用例思维导图，可用方向键浏览节点')
+    canvas.setAttribute('aria-label',`用例思维导图，可用方向键浏览节点${readonly ? '' : '；选中并聚焦用例或分组后可按 Delete 删除'}`)
     canvas.innerHTML = '<ul class="sc-tree"></ul>'
     const pending = [[scope,canvas.firstElementChild]]
     const seen = new Set()
@@ -409,6 +410,15 @@ export function render(el,ctx) {
   root.addEventListener('keydown',e=>{
     const node = e.target.closest('.sc-title')
     if (!node || e.altKey || e.ctrlKey || e.metaKey) return
+    if (e.key === 'Delete') {
+      if (e.defaultPrevented || e.shiftKey || e.repeat || e.isComposing || readonly || !s.writable || deleting || menu || drag || dialogOpen()) return
+      if (!tree || e.target !== node || document.activeElement !== node || !node.closest('.sc-canvas') || node.closest('[hidden],form,[contenteditable]') || node.dataset.code !== selCode) return
+      const x = index.get(selCode)
+      if (!x || !['case','group'].includes(x.type)) return
+      e.preventDefault()
+      removeItem(x,{direct:true}).catch(feedback)
+      return
+    }
     if (e.key === 'F2') {
       e.preventDefault()
       return startRename(node.dataset.code)
@@ -572,7 +582,12 @@ export function render(el,ctx) {
       const stale = /不支持嵌套/.test(err.message) ? '。后台服务版本旧于页面，请重启 SpecFlow 服务后重试' : ''
       ctx.toast(`${err.message}，已还原${stale}`)
       try { Object.assign(sr,await ctx.api('state')) } catch {}
-      if (root.isConnected && sr === s) { reindex(); fillBody(true); refreshHead(); refreshSide() }
+      if (root.isConnected && sr === s) {
+        const focused = document.activeElement
+        const code = tree && root.contains(focused) && focused.matches('.sc-canvas .sc-title') ? focused.dataset.code : ''
+        reindex(); fillBody(true); refreshHead(); refreshSide()
+        if (code && !dialogOpen()) focusTree(code)
+      }
     })
     return writer.chain
   }
@@ -980,23 +995,45 @@ export function render(el,ctx) {
       return upsert(item,t.code?t:a,pending)
     }
   }
-  async function removeItem(x) {
-    const runs = x.type === 'case' ? history(x).length : 0
-    const msg = x.type === 'group'
-      ? `确定删除分组「${name(x)}」？其下子分组与用例将上移一层。`
-      : `确定删除用例「${name(x)}」？附件将一并删除，且不可撤销。${runs ? `\n注意：该用例有 ${runs} 条执行记录。` : ''}`
-    if (x.type === 'case' && below(x).some(c=>c.type === 'case')) throw Error('该用例有下级用例，请先删除或调整下级用例')
-    if (!window.confirm(msg)) return
-    const code = x.code
-    if (panel?.code === code || panel?.caseCode === code) { panel = null; panelMemory = {root:s.root,branch:s.branch,panel:null} }
-    if (selCode === code) selCode = x.parent
-    removeLocal(x)
-    reindex()
-    fillBody(true)
-    refreshHead()
-    if (panel) refreshSide()
-    else paintSide()
-    commit(()=>({op:'delete',code}))
+  function focusTree(code) {
+    const entry = locations.get(code) || root.querySelector('.sc-canvas')
+    if (entry?.matches('.sc-title')) reveal(entry.dataset.code)
+    entry?.focus({preventScroll:true})
+  }
+  async function removeItem(x,{direct = false} = {}) {
+    if (!x || readonly || !s.writable || deleting) return
+    deleting = true
+    try {
+      const code = x.code, group = x.type === 'group'
+      const validate = () => {
+        if (!group && below(x).some(c=>c.type === 'case')) throw Error('该用例有下级用例，请先删除或调整下级用例')
+      }
+      validate()
+      if (!direct) {
+        const runs = group ? 0 : history(x).length
+        const label = group ? '删除分组' : '删除用例'
+        const message = group
+          ? `「${name(x)}」下的子分组与用例将上移一层。`
+          : `「${name(x)}」及其附件将一并删除，且不可撤销。${runs ? `\n注意：该用例有 ${runs} 条执行记录。` : ''}`
+        if (!(await confirmDialog({title:`${label}？`,message,confirmLabel:label,danger:true}))) return
+        x = index.get(code)
+        if (!x || !root.isConnected || !s.writable) return
+        validate()
+      }
+      const active = document.activeElement
+      const parent = locations.get(code)?.closest('li')?.parentElement.closest('li')?.querySelector('.sc-title')?.dataset.code || x.parent
+      if (panel?.code === code || panel?.caseCode === code) { panel = null; panelMemory = {root:s.root,branch:s.branch,panel:null} }
+      // 保持 AR 为选中项；只把焦点还给相邻父节点，避免连续 Delete 误删父分组或用例。
+      if (selCode === code) selCode = x.parent
+      removeLocal(x)
+      reindex()
+      fillBody(true)
+      refreshHead()
+      if (panel) refreshSide()
+      else paintSide()
+      if (tree && (!active?.isConnected || active === document.body) && !dialogOpen()) focusTree(parent)
+      await commit(()=>({op:'delete',code}))
+    } finally { deleting = false }
   }
 
   // ---- sidebar ----
@@ -1155,7 +1192,10 @@ export function render(el,ctx) {
     if (!btn || btn.disabled) return
     const action = btn.dataset.action, x = index.get(btn.dataset.code)
     const dialog = btn.closest('dialog')
+    const deletion = action === 'delgroup' || action === 'delcase'
+    const fromMenu = btn.closest('.sc-menu')
     closeMenu()
+    if (deletion && fromMenu) locations.get(x?.code)?.focus({preventScroll:true})
     try {
       if (action === 'close') return dialog.close()
       if (action === 'closepanel') return setPanel(null)
@@ -1199,7 +1239,7 @@ export function render(el,ctx) {
         return action === 'tbgroup' ? addGroup(at.a,at.g) : addCase(at.a,at.g)
       }
       if (action === 'rename') return startRename(x.code)
-      if (action === 'delgroup' || action === 'delcase') return await removeItem(x)
+      if (deletion) return await removeItem(x)
       if (action === 'edit') return editCase(owner(x),x)
       if (action === 'child') return editCase(owner(x),{},x.code)
       if (action === 'record') return record(x)

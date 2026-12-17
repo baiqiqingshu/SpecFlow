@@ -1,7 +1,7 @@
 // 技能工作流页：目标组合框（项目 / AR / 问题单）→ 按目标推荐工作流 → 预览、复制或发送指令；另含 sf 技能安装命令。
 import {buildCommand} from './main.mjs'
 import {recommend, sendBridge} from './docs.mjs'
-import {codeTitle, esc} from './ui.mjs'
+import {codeTitle, esc, confirmDialog} from './ui.mjs'
 
 const TARGET_KEY = 'specflow-skill-target', FLOW_KEY = 'specflow-skill-flow'
 const KINDS = [['project','项目'], ['ar','AR 分配需求'], ['issue','问题单']]
@@ -278,7 +278,7 @@ export function render(el, ctx) {
           e.preventDefault()
           if (form.inert) return
           const data = Object.fromEntries(new FormData(form))
-          if (!confirm(`确认比较 ${repo.id} 的 ${data.base} 与 ${data.branch}？`)) return
+          if (!(await confirmDialog({title:'比较本地分支？', message:`${repo.id} · ${data.base} → ${data.branch}`, confirmLabel:'比较分支'})) || !form.isConnected) return
           form.inert = true
           try {
             form.lastElementChild.replaceChildren()

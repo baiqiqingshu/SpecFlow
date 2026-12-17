@@ -48,6 +48,7 @@ Node.js 20+ 原生模块，仓内相对路径用 `/`。`core/dispatch.mjs` 同�
   - 删用例级联删除执行记录与附件。
 - `batch`：`{head,op,code,mode,projectIds}`，模式 add/remove/replace，仅修改目标需求及下级 AR 的关联。
 - `doc`：`{head,op,path,text}`，正文不含元数据，保存时保留或生成头部。路径位于项目 `projects/<code>/spec/`、AR 目录、问题单 `issues/<code>/` 下。模板优先 `projects/<code>/templates/`，其次 `.specflow/templates/`。
+- `docDelete`：`{head,op:'docDelete',path}`，删除已存在、被 Git 跟踪且有 `specflow: 1` 头部标记的 Markdown（含受管历史文档、项目模板和全局模板）。与 `doc` 共用文档路径白名单和写入限制；只提交该文件的删除，不影响所属实体或资源。
 - `asset`：`{head,op:'asset',action:'write'|'mkdir'|'rename'|'delete',path,...}`，见下节。
 - `prompt`：`{head,op,name,text}`，个人提示词不通过 state 枚举。
 

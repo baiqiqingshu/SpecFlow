@@ -14,3 +14,45 @@ export function codeTitle(code, title, {pre = '', post = '', mark = esc} = {}) {
   const c = String(code ?? ''), t = String(title ?? '')
   return `<span class="sf-ct">${c || pre ? `<small class="sf-code">${pre}<span>${mark(c)}</span>${copyIcon(c,'编号')}</small>` : ''}<span class="sf-title"><span>${mark(t)}</span>${copyIcon(t,'标题')}${post}</span></span>`
 }
+
+export const dialogOpen = () => !!document.querySelector('dialog[open]')
+
+let dialogId = 0
+function askDialog({title, message, label, value, confirmLabel = '确定', cancelLabel = '取消', danger = false}, prompt) {
+  return new Promise(resolve => {
+    const opener = document.activeElement
+    const dialog = document.createElement('dialog')
+    const id = `sf-dialog-${++dialogId}`
+    dialog.className = 'sf-dialog'
+    dialog.setAttribute('aria-labelledby', `${id}-title`)
+    if (message) dialog.setAttribute('aria-describedby', `${id}-message`)
+    dialog.innerHTML = `<form method="dialog">
+      <h2 id="${id}-title">${esc(title)}</h2>
+      ${message ? `<p id="${id}-message">${esc(message)}</p>` : ''}
+      ${prompt ? `<label>${esc(label)}<input type="text" autofocus></label>` : ''}
+      <footer><button type="button" ${prompt ? '' : 'autofocus'}>${esc(cancelLabel)}</button>
+      <button type="submit" value="confirm" class="${danger ? 'sf-dialog-danger' : 'primary'}">${esc(confirmLabel)}</button></footer>
+    </form>`
+    const input = dialog.querySelector('input')
+    if (input) input.value = String(value ?? '')
+    dialog.querySelector('[type=button]').onclick = () => dialog.close()
+    dialog.onclose = () => {
+      const confirmed = dialog.returnValue === 'confirm'
+      dialog.remove()
+      // showModal restores focus natively; fall back if focus otherwise lands on the page.
+      if (document.activeElement === document.body && opener?.isConnected) opener.focus({preventScroll:true})
+      resolve(prompt ? (confirmed ? input.value : null) : confirmed)
+    }
+    document.body.append(dialog)
+    dialog.showModal()
+    input?.select()
+  })
+}
+
+export function confirmDialog({title = '确认操作', message, confirmLabel, cancelLabel, danger} = {}) {
+  return askDialog({title,message,confirmLabel,cancelLabel,danger},false)
+}
+
+export function promptDialog({title = '输入信息', message, label = '名称', value, confirmLabel, cancelLabel} = {}) {
+  return askDialog({title,message,label,value,confirmLabel,cancelLabel},true)
+}

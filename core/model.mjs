@@ -374,11 +374,12 @@ function guard(root, path, known) {
   for (const [i, part] of parts.entries()) {
     current = join(current, part)
     const stat = lstatSync(current, { throwIfNoEntry: false })
-    if (!stat) return
+    if (!stat) return false
     check(!stat.isSymbolicLink(), '不允许符号链接')
     if (i < parts.length - 1) check(stat.isDirectory(), '目录冲突')
     else check(known && stat.isFile() && stat.nlink === 1, `文件已存在或不可写: ${path}`)
   }
+  return true
 }
 
 export function mutate(data) {
@@ -493,6 +494,14 @@ export function mutate(data) {
     case 'doc': {
       check(allowedDocument(items, data.path), '非受管文档路径')
       put(data.path, documentText(data.path, files[data.path], data.text, user, now), true)
+      break
+    }
+    case 'docDelete': {
+      const { path } = data
+      check(allowedDocument(items, path), '非受管文档路径')
+      check(Object.hasOwn(files, path) && guard(root, path, true), '文档不存在或未跟踪')
+      check(files[path].match(front)?.[0].split(/\r?\n/).includes('specflow: 1'), `拒绝删除非受管文档: ${path}`)
+      changes[path] = null
       break
     }
     case 'prompt': {

@@ -53,11 +53,14 @@
 .sd-md .sd-img-err { padding:2px 8px; border:1px dashed var(--line,#e3e8f4); border-radius:6px; color:var(--muted,#60708a); font-size:12px; line-height:1.5 }
 
 /* 编辑态覆盖 docs.css 的“锁定块”样式 */
-.sd-ed .sd-md :is(a,span)[contenteditable=false] { outline:none; cursor:pointer; margin-block:0 }
+.sd-ed .sd-md :is(a,span)[contenteditable=false] { cursor:pointer; margin-block:0 }
+.sd-ed .sd-md :is(a,span)[contenteditable=false]:not(:focus-visible) { outline:none }
 .sd-ed .sd-md .sd-img[contenteditable=false] { cursor:default }
 .sd-ed .sd-md :is(a,span)[contenteditable=false]::selection,
 .sd-ed .sd-md .sd-img img::selection { background:#9fc0ff }
-.sd-ed .sd-md { caret-color:var(--accent,#2563eb); min-height:160px }
+.sd-ed > :is(article.sd-md[contenteditable=true],textarea.sd-source) { caret-color:var(--ink,#1e293b) }
+.sd-ed > :is(article.sd-md,textarea.sd-source).sd-file-over { background:#e5f7ef; outline:2px dashed #087554; outline-offset:-3px }
+.sd-ed .sd-md { min-height:160px }
 .sd-ed .sd-md tr:focus-within td { background:#fbfdff }
 .sd-ed .sd-hint { padding:4px 10px; background:var(--soft,#eaf1ff); color:var(--deep,#1e40af); font-size:12px }
 

@@ -136,6 +136,15 @@ details.card[open]>summary { margin-bottom:6px; padding-bottom:5px; border-botto
 dialog { color:var(--ink); width:min(680px,94vw); max-height:90vh; max-height:90dvh; overflow:auto; overscroll-behavior:contain; box-shadow:var(--floating); overflow-wrap:anywhere }
 dialog::backdrop { background:rgb(30 41 59 / .38); backdrop-filter:blur(3px) }
 body:has(dialog:modal) { overflow:hidden }
+.sf-dialog { width:min(424px,calc(100% - 24px)); padding:clamp(16px,4vw,24px); border:0 }
+.sf-dialog h2 { font-size:18px; line-height:1.4; text-wrap:balance }
+.sf-dialog p { margin:8px 0 0; color:var(--muted); white-space:pre-wrap }
+.sf-dialog label { display:grid; gap:5px; margin-top:16px; font-weight:550 }
+.sf-dialog input { width:100%; font-weight:400 }
+.sf-dialog footer { display:flex; justify-content:flex-end; flex-wrap:wrap; gap:8px; margin-top:20px }
+.sf-dialog footer button { min-width:72px }
+.sf-dialog .sf-dialog-danger { color:white; background:#b42318; border-color:#b42318 }
+.sf-dialog .sf-dialog-danger:enabled:hover { color:white; background:#912018; border-color:#912018 }
 .copy-buffer { position:fixed; left:0; top:0; opacity:0; pointer-events:none }
 /* 列表通用：编号在标题上方（web/ui.mjs codeTitle） */
 .sf-ct { display:flex; flex-direction:column; gap:1px; flex:1; min-width:0; text-align:left }

@@ -3,6 +3,8 @@
    - DOM 即状态。每个块（行）带 data-raw / data-end（原文与行尾），读取时若规范化结果未变则输出原文，保证未修改内容逐字节往返。
    - 所有复杂内容都可编辑（无法识别的行显示为 .sd-raw 原文行）；保留“源码”切换作为兜底。
    - 撤销/重做为自管快照栈（DOM innerHTML + 选区路径），不依赖浏览器原生 undo。 */
+import {confirmDialog} from './ui.mjs'
+
 const icons = {
   file:'M5 3h9l5 5v13H5z M14 3v6h5M9 13h6M9 17h4',
   folder:'M2 6V4h8l2 3h10v13H2zM2 10h20',
@@ -473,6 +475,38 @@ const tableTools = [['row+','下方加行','+行'], ['col+','右侧加列','+列
 const LEAF = 'div,h1,h2,h3,h4,h5,h6,li,td,th,pre'
 const ATOM = '.sd-chip,.sd-img,img,.sd-xi'
 
+const TEXT_MIME = /^(?:text\/.+|application\/(?:[\w.+-]+\+(?:json|xml)|(?:x-)?(?:markdown|json|ndjson|xml|yaml|toml|javascript|ecmascript|typescript|csv|sql|sh|shellscript|httpd-php)))$/i
+const TEXT_EXT = /\.(?:md|markdown|mdown|mkd|txt|text|log|csv|tsv|json|jsonl|ndjson|ya?ml|toml|xml|html?|css|scss|[cm]?[jt]s|[jt]sx|py|rb|go|rs|java|c|h|cpp|hpp|sh|bash|zsh|ps1|bat|cmd|ini|conf|cfg|env|properties|sql|rst|adoc)$/i
+const MAX_DROP_BYTES = 2*1024*1024, MAX_DROP_LINES = 20000
+const fileType = file => file.type.split(';',1)[0].trim().toLowerCase()
+const isTextFile = (file, type) => TEXT_MIME.test(type) ||
+  (type === 'application/vnd.ms-excel' && /\.csv$/i.test(file.name)) ||
+  ((!type || type === 'application/octet-stream' || type === 'application/x-empty') && TEXT_EXT.test(file.name))
+const hasDragFiles = dt => !!(dt?.files?.length || Array.from(dt?.types || []).includes('Files') ||
+  Array.from(dt?.items || []).some(item => item.kind === 'file'))
+
+async function readDropText(file) {
+  // 限制待渲染的正文体积，避免一次导入大量 DOM 块。
+  if (file.size > MAX_DROP_BYTES) throw Error('文件超过 2 MiB，请拆分后再导入。')
+  let bytes
+  try { bytes = new Uint8Array(await file.arrayBuffer()) }
+  catch { throw Error('无法读取文件，请确认文件可访问后重试。') }
+  const encoding = bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf-16le' :
+    bytes[0] === 0xfe && bytes[1] === 0xff ? 'utf-16be' : 'utf-8'
+  const binary = () => Error('文件包含二进制内容，请改用纯文本文件。')
+  // UTF-8 中的 NUL 等控制字节不会出现在多字节字符内部。
+  if (encoding === 'utf-8' && bytes.some(b => (b < 32 && b !== 9 && b !== 10 && b !== 12 && b !== 13) || b === 127)) throw binary()
+  let text
+  try { text = new TextDecoder(encoding,{fatal:true}).decode(bytes) }
+  catch { throw Error('无法识别文本编码，请另存为 UTF-8 后重试。') }
+  if (/[\x00-\x08\x0b\x0e-\x1f\x7f]/.test(text)) throw binary()
+  let lines = 1
+  for (const _ of text.matchAll(endings)) {
+    if (++lines > MAX_DROP_LINES) throw Error('文件超过 20,000 行，请拆分后再导入。')
+  }
+  return text
+}
+
 export function editor(host, initial, ctx, onChange, options = {}) {
   const {esc, toast} = ctx
   const o = {editing:true, docPath:options.docPath, api:ctx.api}
@@ -488,7 +522,8 @@ export function editor(host, initial, ctx, onChange, options = {}) {
   const [bar,hint,area,source] = host.children
   const mode = bar.lastElementChild
   const pop = popup(host,esc)
-  let baseline, nl = '\n'
+  let baseline, nl = '\n', revision = 0
+  const changed = () => { revision++; onChange?.() }
   let assetCache, slash = null, dismissed = null, atState = null
 
   /* —— DOM 与选区工具 —— */
@@ -668,14 +703,14 @@ export function editor(host, initial, ctx, onChange, options = {}) {
     loadSel(hist[i].sel)
     pop.hide()
     syncBar()
-    onChange?.()
+    changed()
   }
   const undo = () => restore(hi-1), redo = () => restore(hi+1)
   function commit(co = false) {
     normalize()
     record(co)
     syncBar()
-    onChange?.()
+    changed()
   }
 
   /* —— 块级转换 —— */
@@ -1400,12 +1435,80 @@ export function editor(host, initial, ctx, onChange, options = {}) {
   }
 
   /* —— 粘贴 / 拖放 —— */
+  const isCurrentSurface = surface => host.isConnected && surface.parentElement === host && !surface.closest('[hidden],[inert]') &&
+    (surface === area ? area.isContentEditable : !source.readOnly && !source.disabled)
+  const clearFileDrag = () => { area.classList.remove('sd-file-over'); source.classList.remove('sd-file-over') }
+  let importing = false
+  async function importTextFile(file, surface) {
+    importing = true
+    const start = revision
+    const stillCurrent = () => {
+      if (!isCurrentSurface(surface)) return false
+      if (revision === start) return true
+      toast('编辑状态已变化，请重新拖入文件。')
+      return false
+    }
+    try {
+      const text = await readDropText(file)
+      if (!stillCurrent()) return
+      const confirmed = await confirmDialog({
+        title:'替换当前正文？',
+        message:`用「${file.name}」的全部内容替换当前正文。替换后将自动保存。`,
+        confirmLabel:'替换正文', cancelLabel:'取消', danger:true
+      })
+      if (confirmed && stillCurrent()) replace(text)
+    } catch (err) {
+      if (isCurrentSurface(surface)) toast(err.message)
+    } finally { importing = false }
+  }
+
+  function bindFileDrop(surface) {
+    const over = e => {
+      const dt = e.dataTransfer
+      if (!isCurrentSurface(surface) || !hasDragFiles(dt)) return
+      e.preventDefault()
+      // 接收文件拖放（包括不支持的文件），以便阻止导航并告知原因。
+      dt.dropEffect = 'copy'
+      surface.classList.add('sd-file-over')
+    }
+    surface.addEventListener('dragenter',over)
+    surface.addEventListener('dragover',over)
+    surface.addEventListener('dragleave',e => {
+      if (!(e.relatedTarget instanceof Node) || !surface.contains(e.relatedTarget)) surface.classList.remove('sd-file-over')
+    })
+    surface.addEventListener('drop',e => {
+      clearFileDrag()
+      if (!isCurrentSurface(surface)) return
+      const dt = e.dataTransfer
+      if (!hasDragFiles(dt)) {
+        if (surface === area) e.preventDefault()
+        return
+      }
+      e.preventDefault()
+      e.stopPropagation()
+      const files = Array.from(dt.files || [])
+      const items = Array.from(dt.items || []).filter(item => item.kind === 'file')
+      if (files.length > 1 || items.length > 1) return toast('一次只能拖入一个文件，请逐个导入。')
+      if (items.some(item => item.webkitGetAsEntry?.()?.isDirectory)) return toast('不支持拖入文件夹，请拖入单个文本文件。')
+      const file = files[0]
+      if (!file) return toast('未能读取拖入的文件，请拖入单个本地文本文件。')
+      if (importing) return toast('正在导入文本文件，请稍候。')
+      const type = fileType(file)
+      if (type.startsWith('image/') && options.onPasteImage) {
+        if (surface === area) return void pasteFile(file)
+        return toast('请切换到可视化编辑后拖入图片。')
+      }
+      if (!isTextFile(file,type)) return toast('不支持此文件类型，请拖入 Markdown、TXT、JSON、CSV 等文本文件。')
+      void importTextFile(file,surface)
+    })
+  }
+
   async function pasteFile(file) {
     if (!options.onPasteImage) return
     try {
       const saved = saveSel()
       const res = await options.onPasteImage(file)
-      if (!res?.asset) return
+      if (!res?.asset || !isCurrentSurface(area)) return
       area.focus()
       loadSel(saved)
       const r = rng()
@@ -1414,7 +1517,7 @@ export function editor(host, initial, ctx, onChange, options = {}) {
       const name = (a.name || file.name || 'image').replace(/[\[\]]/g,' ')
       insertHtml(r,inline(`![${name}](${assetRef(a,options.docPath)})`,esc,o))
       commit()
-    } catch (err) { toast(err.message) }
+    } catch (err) { if (isCurrentSurface(area)) toast(err.message) }
   }
   function pasteText(text) {
     text = text.replace(ZW,'')
@@ -1496,6 +1599,8 @@ export function editor(host, initial, ctx, onChange, options = {}) {
   }
   let model
   function display(value, raw) {
+    revision++
+    clearFileDrag()
     baseline = value
     area.hidden = raw
     source.hidden = !raw
@@ -1511,17 +1616,30 @@ export function editor(host, initial, ctx, onChange, options = {}) {
       normalize()
       hist = []
       hi = -1
-      record()
     }
     hint.textContent = raw ? '仅编辑正文，文档元数据由系统保留。' : ''
     hint.hidden = !hint.textContent
-    ;(raw ? source : area).focus()
+    const surface = raw ? source : area
+    if (isCurrentSurface(surface)) {
+      surface.focus()
+      if (raw) source.setSelectionRange(0,0)
+      else {
+        const leaf = area.querySelector(LEAF)
+        if (leaf) caretStart(leaf)
+      }
+      surface.scrollTop = surface.scrollLeft = 0
+    }
+    if (!raw) record()
     syncBar()
+  }
+  function replace(value) {
+    display(value,!source.hidden)
+    changed()
   }
 
   /* —— 事件 —— */
   function afterInput(e) {
-    if (e.isComposing) return
+    if (e.isComposing) { revision++; return }
     const t = e.inputType || ''
     let structural = false
     normalize()
@@ -1541,7 +1659,7 @@ export function editor(host, initial, ctx, onChange, options = {}) {
     if (structural) { record(false); lastCo = false }
     else record(/^(insertText|deleteContent)/.test(t))
     syncBar()
-    onChange?.()
+    changed()
   }
   area.addEventListener('input',afterInput)
   area.addEventListener('compositionend',e => {
@@ -1592,12 +1710,8 @@ export function editor(host, initial, ctx, onChange, options = {}) {
     const a = e.target.closest?.('a[href]')
     if (a && !a.classList.contains('sd-chip') && (e.ctrlKey || e.metaKey) && /^(https?:|mailto:)/i.test(a.getAttribute('href'))) { e.preventDefault(); window.open(a.href,'_blank','noopener') }
   })
-  area.addEventListener('dragover',e => e.preventDefault())
-  area.addEventListener('drop',e => {
-    e.preventDefault()
-    const f = [...(e.dataTransfer?.files || [])].find(x => x.type.startsWith('image/'))
-    if (f) pasteFile(f)
-  })
+  bindFileDrop(area)
+  bindFileDrop(source)
   area.addEventListener('paste',e => {
     e.preventDefault()
     const file = [...(e.clipboardData?.files || [])].find(x => x.type.startsWith('image/'))
@@ -1608,7 +1722,7 @@ export function editor(host, initial, ctx, onChange, options = {}) {
   area.addEventListener('blur',() => setTimeout(() => { if (!host.contains(document.activeElement)) { pop.hide(); slash = atState = null } },160))
   source.addEventListener('blur',() => setTimeout(() => { if (!source.hidden) closeAt() },160))
   area.addEventListener('cut',() => setTimeout(() => commit(),0))
-  source.oninput = e => { onChange?.(); if (!e.isComposing && !e.inputType?.startsWith('delete')) probeAt() }
+  source.oninput = e => { changed(); if (!e.isComposing && !e.inputType?.startsWith('delete')) probeAt() }
   source.addEventListener('compositionend',() => probeAt())
   bar.onmousedown = e => { if (e.target.closest('button')) e.preventDefault() }
   bar.onclick = e => {
@@ -1655,7 +1769,7 @@ export function editor(host, initial, ctx, onChange, options = {}) {
     if (e.key === 'Tab' && !e.ctrlKey && !e.metaKey && !e.altKey && !pop.open && !e.isComposing) {
       e.preventDefault()
       source.setRangeText('  ',source.selectionStart,source.selectionEnd,'end')
-      onChange?.()
+      changed()
     }
   })
   display(initial,false)
@@ -1664,6 +1778,6 @@ export function editor(host, initial, ctx, onChange, options = {}) {
     dirty() {
       try { return read() !== initial } catch { return true }
     },
-    replace(value) { display(value,!source.hidden); onChange?.() }
+    replace
   }
 }

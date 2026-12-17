@@ -1,6 +1,6 @@
 import * as ed from './editor.mjs'
 import * as docs from './docs.mjs'
-import { codeTitle, copyIcon } from './ui.mjs'
+import { codeTitle, copyIcon, confirmDialog, promptDialog } from './ui.mjs'
 
 const statusList = [
   ['draft', '草稿'],
@@ -517,6 +517,7 @@ export function render(el, ctx) {
       ? `<span class="is-sst" role="status" aria-live="polite"></span><button type="button" class="primary" data-sec="done">完成</button>`
       : `<button type="button" data-sec="copy" title="复制文档路径" aria-label="复制 ${h(k.title)} 路径">${icon('copy')}</button>` +
         (has ? `<button type="button" data-sec="open" title="在中间区域单独打开此文档">${icon('doc')}打开</button>` : '') +
+        (docs.canDeleteDoc(s, path) ? `<button type="button" data-sec="delete" title="删除文档" aria-label="删除 ${h(k.title)}">${ed.icon('trash')}删除</button>` : '') +
         (can ? `<button type="button" data-sec="edit">${icon(has ? 'edit' : 'add')}${has ? '编辑' : '创建'}</button>` : `<small>${s.writable ? '非受管文档 · 只读' : '只读'}</small>`)
     sec.innerHTML = `<div class="is-bar"><h3><i class="is-dot" title="${label}"></i>${h(k.title)}<small>${h(label)}${k.desc ? ` · ${h(k.desc)}` : ''}</small></h3><div class="is-tools">${tools}</div></div><div class="is-sbody sf-docs"></div>`
     const box = sec.lastElementChild
@@ -596,19 +597,28 @@ export function render(el, ctx) {
       } finally { a.saving = null }
     })()
   }
-  function leave() {
+  async function settleEdit(a, message) {
+    while (act === a && !a.discard && (a.saving || a.dirty)) {
+      if (await flush()) continue
+      if (act !== a) return true
+      a.discarding ||= confirmDialog({ title:'放弃未保存的文档修改？', message, confirmLabel:'放弃修改', cancelLabel:'继续编辑', danger:true })
+        .then(ok => (a.discard = ok))
+        .finally(() => { a.discarding = null })
+      if (!(await a.discarding)) return false
+    }
+    return true
+  }
+  function leave({unloading = false} = {}) {
     const a = act
     if (!a || a.discard || (!a.saving && !a.dirty)) return true
-    return flush().then(ok => ok || (a.discard = confirm('自动保存失败，当前修改尚未保存，确定放弃并离开？')))
+    if (unloading) return false
+    return settleEdit(a, '自动保存失败。放弃后将离开当前页面。')
   }
   // 结束当前编辑（先 flush）；返回 false 表示用户拒绝放弃，保持编辑
   async function stopEdit() {
     const a = act
     if (!a) return true
-    if (!(await flush())) {
-      if (!confirm('保存失败，当前修改尚未保存，确定放弃并退出编辑？')) return false
-      a.discard = true
-    }
+    if (!(await settleEdit(a, '保存失败。放弃后将退出编辑。'))) return false
     clearTimeout(a.timer)
     if (act !== a) return true
     act = null
@@ -626,11 +636,17 @@ export function render(el, ctx) {
       if (!(await stopEdit())) return
       if (!exists(path)) await ctx.save({ op: 'doc', path, text: tplText(selected, k) }, { render: false })
       if (!root.isConnected) return
-      act = { key, path, draft: null, timer: 0, dirty: false, saving: null, lastText: bodyOf(F()[path]), discard: false }
+      const a = act = { key, path, draft: null, timer: 0, dirty: false, saving: null, lastText: bodyOf(F()[path]), discard: false }
       paintSec(key)
       paintDocs(selected.code)
       const host = secs.get(key).lastElementChild
-      act.draft = ed.editor(host, act.lastText, ctx, () => { act.dirty = true; setSt('dirty'); schedule() }, { assets: assetList, docPath: path })
+      a.draft = ed.editor(host, a.lastText, ctx, () => {
+        if (act !== a) return
+        a.discard = false
+        a.dirty = true
+        setSt('dirty')
+        schedule()
+      }, { assets: assetList, docPath: path })
       setSt('idle')
       ctx.setGuard(leave)
       host.scrollIntoView({ block: 'nearest' })
@@ -678,6 +694,20 @@ export function render(el, ctx) {
           case 'retry': return void await flush(true)
           case 'copy': return await ctx.copy(absolute(kindPath(selected, sec.dataset.key)))
           case 'open': return ctx.go('issues', selected.code, kindPath(selected, sec.dataset.key))
+          case 'delete': {
+            const key = sec.dataset.key
+            btn.disabled = true
+            try {
+              if (!(await docs.deleteDoc(ctx, kindPath(selected, key), { name: kindOf(key).title, source: sec })) || !sec.isConnected) return
+              paintSec(key)
+              updateProgress()
+              sec.querySelector('[data-sec=edit]')?.focus({ preventScroll:true })
+            } finally {
+              btn.disabled = false
+              if (btn.isConnected && document.activeElement === document.body) btn.focus({ preventScroll:true })
+            }
+            return
+          }
         }
       } catch (err) { ctx.toast(err.message) }
     })
@@ -806,8 +836,8 @@ export function render(el, ctx) {
           return
         case 'copy': return await ctx.copy(absolute(`issues/${code}/`))
         case 'mkdir': {
-          const name = window.prompt('目录名称（可含相对路径，如 images/2024）')
-          if (!name?.trim()) return
+          const name = await promptDialog({ title:'新建资源目录', message:'可含相对路径，如 images/2024。', label:'目录名称', confirmLabel:'创建目录' })
+          if (!name?.trim() || !root.isConnected) return
           if (/[\\]|\.\./.test(name)) return ctx.toast('目录名称不能包含反斜杠或 ..')
           try {
             await ctx.save({ op: 'asset', action: 'mkdir', path: `${assetBase(code)}/${name.trim().replace(/^\/+|\/+$/g, '')}` }, { render: false })
@@ -822,8 +852,8 @@ export function render(el, ctx) {
         }
         case 'arename': {
           const from = btn.dataset.path
-          const name = window.prompt('新的名称或相对路径', from.split('/').pop())
-          if (!name?.trim() || name.trim() === from.split('/').pop()) return
+          const name = await promptDialog({ title:'重命名资源', label:'新的名称或相对路径', value:from.split('/').pop(), confirmLabel:'重命名' })
+          if (!name?.trim() || name.trim() === from.split('/').pop() || !root.isConnected) return
           if (/[\\]|\.\./.test(name)) return ctx.toast('名称不能包含反斜杠或 ..')
           const baseDir = from.slice(0, from.lastIndexOf('/') + 1)
           try {
@@ -834,7 +864,7 @@ export function render(el, ctx) {
         }
         case 'adelete': {
           const path = btn.dataset.path
-          if (!window.confirm(`确定删除 ${path}？该操作不可撤销。`)) return
+          if (!(await confirmDialog({ title:'删除资源？', message:`${path}\n该操作不可撤销。`, confirmLabel:'删除资源', danger:true })) || !root.isConnected) return
           try {
             await ctx.save({ op: 'asset', action: 'delete', path }, { render: false })
             ctx.toast('已删除')

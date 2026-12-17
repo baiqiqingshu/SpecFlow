@@ -150,8 +150,10 @@
 .is-dot { flex:none; width:9px; height:9px; border-radius:50%; background:#cfd6e2; box-shadow:0 0 0 2px #f1f4f9 }
 :is(.is-sec,.is-doc)[data-fill=full] .is-dot { background:#16a36a; box-shadow:0 0 0 2px #e5f7ef }
 :is(.is-sec,.is-doc)[data-fill=empty] .is-dot { background:#f0a43a; box-shadow:0 0 0 2px #fff1dc }
-.is-sec.is-editing,.is-sec.is-focus { box-shadow:0 0 0 2px var(--accent) inset }
+.is-sec.is-focus>.is-bar { background:var(--soft) }
 .is-sst { font-size:12px; color:var(--muted); margin-right:4px }
+.is-sst:not([data-state=error]) { padding:1px 8px; border-radius:99px; background:var(--fog); font-weight:600; font-variant-numeric:tabular-nums }
+.is-sst[data-state=idle] { color:var(--deep); background:var(--soft) }
 .is-sst[data-state=saving] { color:var(--accent) }
 .is-sst[data-state=saved] { color:#087554 }
 .is-sst[data-state=dirty] { color:#93460d }
@@ -172,7 +174,7 @@
 
 @media (prefers-reduced-motion:no-preference) {
   .is-exp svg { transition:transform .16s cubic-bezier(.16,1,.3,1) }
-  .is-sec { transition:box-shadow .3s cubic-bezier(.16,1,.3,1) }
+  .is-sec>.is-bar { transition:background-color .3s cubic-bezier(.16,1,.3,1) }
 }
 @media (min-width:901px) {
   #desk:has(.issues) { display:grid; grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr); height:100vh; height:100dvh; min-height:480px }

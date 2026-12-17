@@ -2,6 +2,7 @@ import {editor, icon, markdown} from './editor.mjs'
 import * as ed from './editor.mjs'
 import {buildCommand} from './main.mjs'
 import {states} from './entities.mjs'
+import {confirmDialog, promptDialog} from './ui.mjs'
 
 const folds = new Map()
 let pendingEdit = null
@@ -397,17 +398,17 @@ function mountAssets(ctx, host, {project, current, getDocPath, onData, lazy = fa
       }
       if (btn.dataset.aupload != null) { uploadTo = {g,sub:btn.dataset.aupload}; input.click(); return }
       if (btn.dataset.amkdir != null) {
-        const name = prompt('新建文件夹名称（可含 / 多级）：')
-        const sub = name?.replace(/^\/+|\/+$/g,'')
-        if (!sub) return
+        const name = await promptDialog({title:'新建文件夹',label:'文件夹名称（可用 / 创建多级目录）',confirmLabel:'创建'})
+        const sub = name?.trim().replace(/^\/+|\/+$/g,'')
+        if (!sub || !host.isConnected) return
         await mutate({action:'mkdir',path:g.base+sub})
         ctx.toast('已创建文件夹')
         return load()
       }
       if (btn.dataset.arename) {
         const isDir = dirsOf().includes(rel)
-        const name = prompt(isDir ? '重命名文件夹为：' : '重命名文件为：',base(rel))
-        if (!name || name === base(rel)) return
+        const name = await promptDialog({title:isDir ? '重命名文件夹' : '重命名资源',label:'新名称',value:base(rel),confirmLabel:'重命名'})
+        if (!name?.trim() || name === base(rel) || !host.isConnected) return
         if (/[/\\]/.test(name)) return ctx.toast('名称不能包含 / 或 \\')
         const parent = rel.includes('/') ? rel.slice(0,rel.lastIndexOf('/')+1) : ''
         await mutate({action:'rename',from:g.base+rel,to:g.base+parent+name})
@@ -425,7 +426,9 @@ function mountAssets(ctx, host, {project, current, getDocPath, onData, lazy = fa
       }
       if (btn.dataset.adelete) {
         const isDir = dirsOf().includes(rel)
-        if (!confirm(isDir ? `删除文件夹 ${rel} 及其全部内容？该操作不可撤销。` : `删除资源 ${rel}？`)) return
+        const title = isDir ? '删除资源文件夹' : '删除资源'
+        const message = isDir ? `将删除「${rel}」及其全部内容。此操作会提交到本地 Git。` : `将删除「${rel}」。此操作会提交到本地 Git。`
+        if (!(await confirmDialog({title,message,confirmLabel:'删除',danger:true})) || !host.isConnected) return
         await mutate({action:'delete',path:g.base+rel})
         ctx.toast('已删除')
         return load()
@@ -486,6 +489,17 @@ export function ownerOf(s, path) {
   const owners = ownersMap(s)
   return owners.get(dir(path)) || owners.get(dir(path).replace(/(?:spec|templates)\/$/,'')) || null
 }
+// Mirror the model's direct-child locations and filename rule, including older names.
+function managedDocPath(s, path) {
+  if (typeof path !== 'string' || !path.endsWith('.md')) return false
+  const key = base(path).slice(0,-3)
+  if (!/^[\p{L}\p{N}_-][\p{L}\p{N}_.@-]{0,99}$/u.test(key) || key.endsWith('.') ||
+      /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(?:\.|$)/i.test(key)) return false
+  const folder = dir(path)
+  if (folder === globalTemplates) return true
+  const owner = ownerOf(s,path)
+  return !!owner && (folder === docDirOf(owner) || (owner.type === 'project' && folder === dir(owner.path)+'templates/'))
+}
 const firstProject = (s, o) => !o ? null : o.type === 'project' ? o : (s.items || []).find(x => x.type === 'project' && x.code === o.projectIds?.[0]) || null
 // 静态资源范围：项目自身 / 对象的首个关联项目；IR、SR 取下级 AR 的首个关联项目；都没有则不限定
 function scopeProject(s, o) {
@@ -528,7 +542,36 @@ export function docList(s, item) {
   return out
 }
 
+export function canDeleteDoc(s, path) {
+  return !!s.writable && managedDocPath(s,path) && !!s.files?.[path]?.match(front)?.[0].split(/\r?\n/).includes('specflow: 1')
+}
+
+// Keep state changes local until the Git commit succeeds; the host decides where to go next.
+export async function deleteDoc(ctx, path, {name, source} = {}) {
+  if (!canDeleteDoc(ctx.s,path) || (source && !source.isConnected)) return false
+  const message = `将删除「${name || filename(path)}」（${path}）。只删除此文档，不删除所属条目或资源。可从 Git 历史恢复。`
+  if (!(await confirmDialog({title:'删除文档',message,confirmLabel:'删除文档',danger:true})) ||
+      (source && !source.isConnected) || !canDeleteDoc(ctx.s,path)) return false
+  await ctx.save({op:'docDelete',path},{render:false})
+  mdIndex.live = false
+  lowCache.delete(path)
+  ctx.toast('文档已删除')
+  return true
+}
+
 /* ───────── 新建文档 ───────── */
+async function openForEdit(ctx, page, code, path) {
+  // go() retries asynchronously on a draft guard. Set pendingEdit only once the draft is settled.
+  const doc = liveDoc()
+  if (doc) {
+    const leave = doc.leave()
+    if (leave === false || (leave?.then && (!(await leave) || !doc.panel.isConnected))) return false
+  }
+  pendingEdit = path
+  const ok = ctx.go(page,code,path)
+  if (ok === false) pendingEdit = null
+  return ok
+}
 async function makeDoc(ctx, item, key, titleText, beforeGo) {
   const files = ctx.s.files || {}
   const p = docDirOf(item)+key+'.md'
@@ -538,11 +581,8 @@ async function makeDoc(ctx, item, key, titleText, beforeGo) {
     const tpl = [pr && dir(pr.path)+'templates/'+key+'.md', globalTemplates+key+'.md'].find(x => x && Object.hasOwn(files,x))
     await ctx.save({op:'doc',path:p,text:tpl ? body(files[tpl]) : `# ${item.title} · ${titleText || key}\n`},{render:false})
   }
-  pendingEdit = p
   beforeGo?.()
-  const ok = ctx.go(pageOf(item),item.code,p)
-  if (ok === false) pendingEdit = null
-  return ok
+  return openForEdit(ctx,pageOf(item),item.code,p)
 }
 // 已存在则打开编辑，否则按模板（项目模板优先于全局 .specflow/templates/）创建后打开编辑
 export async function createDoc(ctx, item, key, title) {
@@ -621,9 +661,8 @@ export function mountDocCards(host, ctx, item) {
   host.innerHTML = `<div class="sd-cards-head"><h3>文档<small>${core.length ? `核心 ${made} / ${core.length} 已创建` : ''}${others.length ? ` · 其他 ${others.length} 篇` : ''}</small></h3><button type="button" class="sd-main sd-cards-new" data-new ${s.writable ? '' : 'disabled title="当前分支只读"'}>${icon('plus')}新建文档</button></div>
     ${core.length ? `<div class="sd-cards">${core.map(card).join('')}</div>` : ''}
     ${others.length ? `<div class="sd-cards-sub">历史 / 自定义文档</div><div class="sd-cards">${others.map(card).join('')}</div>` : ''}`
-  const open = (p, edit) => { if (edit) pendingEdit = p; if (ctx.go(page,item.code,p) === false) pendingEdit = null }
   const byPath = p => list.find(d => d.path === p)
-  const editOrCreate = d => d.exists ? open(d.path,true) : makeDoc(ctx,item,d.key,d.title).catch(err => ctx.toast(err.message))
+  const editOrCreate = d => (d.exists ? openForEdit(ctx,page,item.code,d.path) : makeDoc(ctx,item,d.key,d.title)).catch(err => ctx.toast(err.message))
   host.onclick = e => {
     const btn = e.target.closest('button')
     if (!btn || btn.disabled) return
@@ -631,7 +670,7 @@ export function mountDocCards(host, ctx, item) {
     const d = byPath(btn.dataset.open || btn.dataset.cardedit)
     if (!d) return
     if (btn.dataset.cardedit) return editOrCreate(d)
-    if (e.detail < 2) open(d.path,false)
+    if (e.detail < 2) ctx.go(page,item.code,d.path)
   }
   host.ondblclick = e => {
     const d = byPath(e.target.closest('.sd-card')?.dataset.card)
@@ -640,7 +679,7 @@ export function mountDocCards(host, ctx, item) {
 }
 
 /* ───────── 单篇文档：查看 / 编辑 / 自动保存 ───────── */
-function docPanel(panel, ctx, path, {back = false, onSaved = null} = {}) {
+function docPanel(panel, ctx, path, {back = false, onSaved, onDeleted} = {}) {
   const {s, esc} = ctx
   setKinds(s)
   const files = s.files || {}
@@ -651,22 +690,25 @@ function docPanel(panel, ctx, path, {back = false, onSaved = null} = {}) {
   const tpl = [local && dir(local.path)+'templates/'+base(path), globalTemplates+base(path)].find(p => p && p !== path && exists(p))
   let created = exists(path)
   const initial = body(created ? files[path] : tpl ? files[tpl] : '')
-  const managed = !created || files[path].match(front)?.[0].split(/\r?\n/).includes('specflow: 1')
-  const writable = s.writable && managed && path.endsWith('.md') && (tplDoc || ['ar','issue'].includes(owner?.type) || (local && dir(path) === dir(local.path)+'spec/'))
+  const hasDocHeader = !created || files[path].match(front)?.[0].split(/\r?\n/).includes('specflow: 1')
+  const managed = managedDocPath(s,path)
+  const writable = s.writable && managed && hasDocHeader
   const name = filename(path)
   const sep = s.root?.includes('\\') ? '\\' : '/'
   const absolute = p => (s.root || '').replace(/[\\/]+$/,'')+sep+p.replaceAll('/',sep)
   const tool = (id,label,key = '',cls = '') => `<button type="button" data-action="${id}" class="${cls}">${key ? icon(key) : ''}${label}</button>`
   const backBtn = back && owner ? `<button type="button" class="sd-back" data-action="back" title="返回 ${esc(types[owner.type] || '')} ${esc(owner.code)} 详情">${BACK}返回 ${esc(owner.code)} 详情</button>` : ''
   panel.innerHTML = `<div class="sd-head">${backBtn}<div class="sd-location">${owner ? `<div class="sd-own" title="${esc(types[owner.type] || '')} ${esc(owner.code)} · ${esc(owner.title)}">${esc(types[owner.type] || '')} ${esc(owner.code)} · ${esc(owner.title)}</div>` : ''}<h2>${esc(name)}</h2><div class="sd-path">${esc(path)}${created ? '' : ' · 未创建'}</div></div><button type="button" data-copy="${esc(path)}" class="sd-icon" title="复制绝对路径：${esc(absolute(path))}" aria-label="复制${esc(name)}的绝对路径" ${s.root ? '' : 'disabled'}>${icon('copy')}</button><div class="sd-actions"></div></div><div class="sd-content"></div>`
-  const actions = panel.querySelector('.sd-actions'), content = panel.lastElementChild
+  const actions = panel.querySelector('.sd-actions'), location = panel.querySelector('.sd-path'), content = panel.lastElementChild
   let draft, saving = null, dirty = false, discard = false, timer, shown = initial, lastText = initial
+  let settling = null, deciding = false, applying = false, deleting = false
   function view() {
     draft = null
-    dirty = false
+    dirty = discard = false
     actions.innerHTML = (['ar','project','issue'].includes(owner?.type) && !tplDoc ? tool('skills','技能') : '') +
       ((s.workflows || []).length ? `<span style="position:relative;display:inline-flex"><button type="button" data-action="cmd">复制指令</button></span>` : '') +
-      (writable ? tool('edit',created ? '编辑' : '创建','edit','sd-main') : `<small>${managed ? '只读' : '非受管文档 · 只读'}</small>`)
+      (canDeleteDoc(s,path) ? tool('delete','删除文档','trash') : '') +
+      (writable ? tool('edit',created ? '编辑' : '创建','edit','sd-main') : `<small>${!managed ? '非受管文档 · 只读' : s.writable ? '无文档头 · 不可编辑' : '只读'}</small>`)
     const hint = !created && tpl ? `模板预览 · ${tpl}` : tplDoc ? '项目模板优先于全局同名模板' : ''
     content.innerHTML = `${hint ? `<div class="sd-hint">${esc(hint)}</div>` : ''}<article class="sd-md"></article>`
     if (shown) markdown(content.lastElementChild,shown,esc,false,{docPath:path,api:ctx.api})
@@ -685,12 +727,14 @@ function docPanel(panel, ctx, path, {back = false, onSaved = null} = {}) {
   }
   function schedule() {
     clearTimeout(timer)
+    if (deciding || discard) return
     timer = setTimeout(() => flush().catch(() => {}),1200)
   }
   function flush(force = false) {
     clearTimeout(timer)
-    if (!draft || !writable) return Promise.resolve(true)
-    if (saving) return saving.then(() => flush(force))
+    if (!draft || !writable || !panel.isConnected) return Promise.resolve(true)
+    if (deciding || discard) return Promise.resolve(false)
+    if (saving) return saving.then(ok => ok && flush(force && !created))
     if (!dirty && !force) return Promise.resolve(true)
     let text
     try { text = draft.read() } catch (err) { setStatus('error',err.message); ctx.toast(err.message); return Promise.resolve(false) }
@@ -701,6 +745,7 @@ function docPanel(panel, ctx, path, {back = false, onSaved = null} = {}) {
         await ctx.save({op:'doc',path,text},{render:false})
         lastText = shown = text
         created = true
+        location.textContent = path
         try { onSaved?.(path) } catch {}
         if (draft && panel.isConnected) {
           try { dirty = draft.read() !== text } catch { dirty = true }
@@ -715,13 +760,46 @@ function docPanel(panel, ctx, path, {back = false, onSaved = null} = {}) {
       } finally { saving = null }
     })()
   }
-  function leave() {
-    if (!draft || discard || (!saving && !dirty)) return true
-    return flush().then(ok => ok || (discard = confirm('自动保存失败，当前修改尚未保存，确定放弃并离开？')))
+  function settleDraft(exitEditor) {
+    if (settling) return settling
+    const current = draft
+    settling = (async () => {
+      while (panel.isConnected && draft === current) {
+        const ok = await flush()
+        if (!panel.isConnected || draft !== current) return false
+        if (!ok && !discard) {
+          deciding = true
+          try {
+            if (!(await confirmDialog({
+              title:'放弃未保存的修改？', message:`保存未成功，放弃后将${exitEditor ? '退出编辑' : '离开此页'}。`,
+              confirmLabel:exitEditor ? '放弃并退出编辑' : '放弃并离开', cancelLabel:'继续编辑', danger:true
+            }))) return false
+            if (!panel.isConnected || draft !== current) return false
+            discard = true
+          } finally { deciding = false }
+        }
+        if (!dirty || discard) break
+      }
+      if (!panel.isConnected || draft !== current) return false
+      clearTimeout(timer)
+      if (exitEditor) {
+        ctx.setGuard(null)
+        view()
+        actions.querySelector('[data-action=edit]')?.focus()
+      }
+      return true
+    })().finally(() => { settling = null })
+    return settling
+  }
+  function leave({unloading = false} = {}) {
+    if (!draft || discard || (!saving && !dirty && !settling)) return true
+    // beforeunload cannot wait for an application dialog.
+    if (unloading) return false
+    return settleDraft(false)
   }
   const focusEditor = () => content.querySelector('[contenteditable=true],textarea:not([hidden])')?.focus({preventScroll:true})
   function edit() {
-    if (draft || !writable) return
+    if (draft || deleting || !writable) return
     actions.innerHTML = `<span class="sd-st" role="status"></span>` +
       (tpl ? tool('apply','套用模板','template') : '') + tool('done','完成') + tool('save','保存','save','sd-main')
     if (tpl) actions.querySelector('[data-action=apply]').title = tpl
@@ -729,7 +807,7 @@ function docPanel(panel, ctx, path, {back = false, onSaved = null} = {}) {
     lastText = shown
     dirty = false
     const scope = local?.code
-    draft = editor(content,shown,ctx,() => { dirty = true; setStatus('dirty'); schedule() },
+    draft = editor(content,shown,ctx,() => { discard = false; dirty = true; setStatus('dirty'); schedule() },
       {assets: async () => {
         try { return flatAssets(await fetchGroups(ctx,scope)) }
         catch { return [] }
@@ -739,17 +817,30 @@ function docPanel(panel, ctx, path, {back = false, onSaved = null} = {}) {
     focusEditor()
   }
   content.addEventListener('focusout',e => {
-    if (draft && !content.contains(e.relatedTarget) && actions.querySelector('.sd-st')?.dataset.state !== 'error') flush().catch(() => {})
+    if (draft && !settling && !content.contains(e.relatedTarget) && actions.querySelector('.sd-st')?.dataset.state !== 'error') flush().catch(() => {})
   })
-  async function done() {
-    if (!(await flush())) {
-      if (!confirm('保存失败，当前修改尚未保存，确定放弃并退出编辑？')) return
-      discard = true
+  function done() {
+    return draft ? settleDraft(true) : true
+  }
+  async function remove(btn) {
+    if (draft || deleting || !canDeleteDoc(s,path)) return
+    deleting = true
+    btn.setAttribute('aria-busy','true')
+    ctx.setGuard(() => false)
+    let removed
+    try { removed = await deleteDoc(ctx,path,{name,source:panel}) }
+    finally {
+      deleting = false
+      btn.removeAttribute('aria-busy')
+      if (panel.isConnected) ctx.setGuard(null)
     }
-    clearTimeout(timer)
-    ctx.setGuard(null)
+    if (!removed || !panel.isConnected) return
+    created = false
+    shown = tpl ? body(files[tpl]) : ''
+    location.textContent = `${path} · 未创建`
     view()
-    actions.lastElementChild?.focus()
+    if (onDeleted) return onDeleted(path)
+    if (owner) ctx.go(pageOf(owner),owner.code)
   }
   document.addEventListener('visibilitychange',function hide() {
     if (!panel.isConnected) return document.removeEventListener('visibilitychange',hide)
@@ -794,7 +885,7 @@ function docPanel(panel, ctx, path, {back = false, onSaved = null} = {}) {
       return
     }
     const btn = e.target.closest('button')
-    if (!btn || !panel.contains(btn)) return
+    if (!btn || !panel.contains(btn) || deleting) return
     try {
       if (btn.dataset.copy) return await ctx.copy(absolute(btn.dataset.copy))
       switch (btn.dataset.action) {
@@ -802,14 +893,22 @@ function docPanel(panel, ctx, path, {back = false, onSaved = null} = {}) {
         case 'skills': return ctx.go('skills',owner.code)
         case 'cmd': return cmdMenu(btn)
         case 'edit': return edit()
+        case 'delete': return await remove(btn)
         case 'done': return await done()
         case 'retry': case 'save': {
           if (!(await flush(btn.dataset.action === 'save' && !created))) return
           ctx.toast('已保存')
           return
         }
-        case 'apply':
-          if (confirm(`用 ${tpl} 替换当前正文？保存后生效。`)) draft.replace(body(files[tpl]))
+        case 'apply': {
+          const current = draft
+          if (!current || settling || applying) return
+          applying = true
+          try {
+            const ok = await confirmDialog({title:'套用模板？',message:`用 ${tpl} 替换当前正文。`,confirmLabel:'替换正文',danger:true})
+            if (ok && panel.isConnected && draft === current && !settling && !discard) current.replace(body(files[tpl]))
+          } finally { applying = false }
+        }
       }
     } catch (err) { ctx.toast(err.message) }
   }
@@ -826,10 +925,10 @@ function docPanel(panel, ctx, path, {back = false, onSaved = null} = {}) {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
       e.preventDefault()
       flush(!created).then(ok => ok && ctx.toast('已保存')).catch(err => ctx.toast(err.message))
-    } else if (e.key === 'Escape' && !e.defaultPrevented) done()
+    } else if (e.key === 'Escape' && !e.defaultPrevented) Promise.resolve(done()).catch(err => ctx.toast(err.message))
   }
   view()
-  activeDoc = {panel, flush, editing: () => !!draft}
+  activeDoc = {panel, leave, flush, busy: () => !!draft || deleting}
   // 导航后 main.mjs 的 go() 会把焦点移到视图容器，所以进入编辑后延后再聚焦一次
   if (pendingEdit === path && writable) { edit(); setTimeout(() => draft && panel.isConnected && !panel.contains(document.activeElement) && focusEditor(),0) }
   pendingEdit = null
@@ -839,12 +938,13 @@ const liveDoc = () => activeDoc?.panel.isConnected ? activeDoc : null
 
 // 在 host 内渲染单篇文档（头部含「返回 <编号> 详情」），行为与原文档中心一致
 // opts.onSaved(path)：文档保存成功（自动保存 / Ctrl+S / 保存 / 完成）后回调，供宿主页局部刷新列表状态
+// opts.onDeleted(path)：如提供，由宿主页负责删除后的定位；默认返回所属对象详情。
 export function mountDoc(host, ctx, path, opts = {}) {
   host.classList.add('sf-docs','sd-dochost')
   const panel = document.createElement('section')
   panel.className = 'sd-panel'
   host.replaceChildren(panel)
-  return docPanel(panel,ctx,path,{back:true, onSaved:opts.onSaved})
+  return docPanel(panel,ctx,path,{back:true, onSaved:opts.onSaved, onDeleted:opts.onDeleted})
 }
 
 /* ───────── 右侧栏：工作流 / 静态资源 ───────── */
@@ -962,8 +1062,8 @@ export function mountSide(host, ctx, subject, path) {
       const doc = liveDoc()
       doc?.flush().catch(() => {})
       const item = ctx.s.items.find(x => x.code === subject.code) || subject
-      // 正在编辑文档时不重绘页面，只更新侧栏；否则重绘以同步列表与详情中的状态
-      await ctx.save({op:'upsert',item:{...item,status:value}},{render:!doc?.editing()})
+      // 文档编辑或删除期间不重绘页面，只更新侧栏；否则重绘以同步列表与详情中的状态
+      await ctx.save({op:'upsert',item:{...item,status:value}},{render:!doc?.busy()})
       status = value
       subject = {...item,status:value}
       if (side.isConnected) {
@@ -1123,8 +1223,15 @@ export function render(el, ctx) {
     const file = e.target.closest('button')?.dataset.file
     if (!file) return
     if (file === path) doc?.edit()
-    else { pendingEdit = file; if (ctx.go('templates',ownerCode(file),file) === false) pendingEdit = null }
+    else openForEdit(ctx,'templates',ownerCode(file),file).catch(err => ctx.toast(err.message))
   }
   if (!path) { panel.innerHTML = '<div class="sd-empty">暂无模板</div>'; return }
-  doc = docPanel(panel,ctx,path)
+  doc = docPanel(panel,ctx,path,{onDeleted(deleted) {
+    const peers = list.filter(p => p !== deleted && dir(p) === dir(deleted))
+    const visible = peers.filter(p => !hits || hits.has(p))
+    const next = visible.find(exists) || visible[0] || peers.find(exists) || peers[0]
+    // Avoid selecting a row that the old template's search filter would hide.
+    if (hits && !hits.has(next)) tplQuery = ''
+    ctx.go('templates',ownerCode(next || deleted),next)
+  }})
 }

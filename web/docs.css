@@ -60,7 +60,12 @@
   display:block; width:100%; margin:0; padding:10px 12px;
   overflow:auto; border:0; border-radius:0 0 12px 12px; font-size:14px; line-height:1.65; white-space:pre-wrap; caret-color:var(--accent);
 }
-.sf-docs :is(.sd-md,.sd-source):focus { outline:2px solid var(--accent); outline-offset:-2px }
+/* 正文焦点只标记顶部边界，工具栏控件保留各自的焦点样式。 */
+.sf-docs :is(.sd-md,.sd-source):focus { outline:none; box-shadow:none }
+.sf-docs :is(.sd-md,.sd-source):focus-visible { box-shadow:inset 0 2px var(--muted) }
+@media (forced-colors:active) {
+  .sf-docs :is(.sd-md,.sd-source):focus-visible { outline:2px solid Highlight; outline-offset:-2px }
+}
 .sf-docs .sd-source { font:13px/1.6 Consolas,monospace; tab-size:4 }
 @media (max-width:900px) {
   .sf-docs .sd-source { height:60dvh; resize:vertical }
@@ -79,7 +84,8 @@
 .sf-docs .sd-md a { color:var(--accent); text-underline-offset:3px }
 .sf-docs .sd-md hr { border:0; border-top:1px solid var(--line) }
 .sf-docs .sd-md > :first-child { margin-top:0 }
-.sf-docs .sd-md [contenteditable=false] { cursor:help; outline:1px dashed var(--line); outline-offset:2px; margin-block:8px }
+.sf-docs .sd-md [contenteditable=false] { cursor:help; margin-block:8px }
+.sf-docs .sd-md [contenteditable=false]:not(:focus-visible) { outline:1px dashed var(--line); outline-offset:2px }
 .sf-docs .sd-md table { font-size:13px; width:100%; border-collapse:collapse; white-space:normal }
 .sf-docs .sd-md :is(th,td) { text-align:left; padding:4px 9px; border:1px solid var(--line) }
 .sf-docs .sd-md th { background:var(--fog,#f4f7f7) }
@@ -205,6 +211,8 @@ dialog.sd-a-dialog .sd-a-file button svg { fill:none; stroke:currentColor; strok
 .sf-docs .sd-bridge { padding:4px 8px; border-left:3px solid #cbd5e1; border-radius:7px; background:var(--fog); color:var(--muted); font-size:12px }
 .sf-docs .sd-bridge[data-on="1"] { border-color:#34a37c; background:#e5f7ef; color:#087554 }
 .sf-docs .sd-st { display:inline-flex; align-items:center; margin-right:auto; font-size:12px; color:var(--muted) }
+.sf-docs .sd-st:not([data-state=error]) { padding:1px 8px; border-radius:99px; background:var(--fog); font-weight:600; font-variant-numeric:tabular-nums }
+.sf-docs .sd-st[data-state=idle] { color:var(--deep); background:var(--soft) }
 .sf-docs .sd-st[data-state=saving] { color:var(--accent) }
 .sf-docs .sd-st[data-state=saved] { color:#087554 }
 .sf-docs .sd-st[data-state=dirty] { color:#93460d }
