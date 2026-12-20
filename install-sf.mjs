@@ -32,6 +32,7 @@ async function install() {
   console.log('请在 BitFun 新会话确认技能已加载，按需验证 PPT、绘图和网页测试。缺少可选技能不影响安装。')
   if(!fs.existsSync(node) || !fs.existsSync(join(root,'cli.mjs')) || JSON.parse(read(join(root,'package.json'))).version!==version) throw Error('实例已移动或升级，请重新复制命令')
   const files = new Map([['SKILL.md',read(join(source,'SKILL.md')).replace('# /sf',()=>`应用根：${JSON.stringify(root)}。所有 SpecFlow CLI 命令须在该目录执行，将 node 替换为 ${JSON.stringify(node)}（PowerShell 使用 & 调用）。业务代码仍在原工作区操作。\n\n# /sf`)]])
+  files.set('data-contract.md',read(join(source,'data-contract.md')))
   for(const {id} of JSON.parse(read(join(root,'workflows.json')))) {
     if(!/^[a-z0-9-]+$/.test(id)) throw Error('工作流编号无效')
     const path = `references/${id}.md`

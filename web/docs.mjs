@@ -92,10 +92,18 @@ export function recommend(flows, item, docName = '', path = '', files = null) {
     .sort((a,b) => b.score-a.score || a.i-b.i)
 }
 
+function docFlowsFor(s, item) {
+  const all = s.workflows || []
+  const routes = item?.type === 'ar' ? all.filter(w => w.stage === '组合流程') : []
+  const singles = all.filter(w => w.stage !== '组合流程')
+  return {routes, singles}
+}
+
 // 原生执行启用时直接打开 OpenBitFun；否则保留原来的领取流程。
 export async function sendBridge(ctx, w, code, item, prompt, target = 'session') {
+  if (w.stage === '组合流程' && item?.type !== 'ar') throw Error('组合流程仅适用于 AR')
   const project = item?.type === 'project' ? item.code : item?.projectIds?.[0] || ''
-  const res = await ctx.api('bridgeEnqueue',{title:`${w.title} · ${code}`, prompt:prompt || buildCommand(w,code,ctx.s,null), workflow:w.id, code, project, target})
+  const res = await ctx.api('bridgeEnqueue',{title:`${w.title} · ${code}`, prompt:prompt || buildCommand(w,code,ctx.s), workflow:w.id, code, project, target})
   if (res?.native) return ctx.toast(res.opened ? '已派发到 OpenBitFun 原生会话' : '已派发，但未能打开窗口；请在 OpenBitFun 左侧列表查看')
   if (target === 'miniapp') return ctx.toast(`已发送到 OpenBitFun 小应用，队列 ${res?.pendingMiniapp ?? res?.pending ?? '—'}`)
   claimDialog(ctx, res || {})
@@ -742,6 +750,7 @@ function docPanel(panel, ctx, path, {back = false, onSaved, onDeleted, onAssetSa
   const exists = p => Object.hasOwn(files,p)
   const tplDoc = isTemplate(path)
   const owner = ownerOf(s,path)
+  const {routes, singles} = docFlowsFor(s,owner)
   const local = firstProject(s,owner)
   const tpl = [local && dir(local.path)+'templates/'+base(path), globalTemplates+base(path)].find(p => p && p !== path && exists(p))
   let created = exists(path)
@@ -770,7 +779,7 @@ function docPanel(panel, ctx, path, {back = false, onSaved, onDeleted, onAssetSa
     draft = null
     dirty = discard = false
     actions.innerHTML = (['ar','project','issue'].includes(owner?.type) && !tplDoc ? tool('skills','技能') : '') +
-      ((s.workflows || []).length ? `<span style="position:relative;display:inline-flex"><button type="button" data-action="cmd">复制指令</button></span>` : '') +
+      (routes.length || singles.length ? `<span style="position:relative;display:inline-flex"><button type="button" data-action="cmd">复制指令</button></span>` : '') +
       (canDeleteDoc(s,path) ? tool('delete','删除文档','trash') : '') +
       (writable ? tool('edit',created ? '编辑' : '创建','edit','sd-main') : `<small>${!managed ? '非受管文档 · 只读' : s.writable ? '无文档头 · 不可编辑' : '只读'}</small>`)
     const hint = !created && tpl ? `模板预览 · ${tpl}` : tplDoc ? '项目模板优先于全局同名模板' : ''
@@ -922,22 +931,28 @@ function docPanel(panel, ctx, path, {back = false, onSaved, onDeleted, onAssetSa
     menu.className = 'sd-cmdmenu'
     menu.setAttribute('role','menu')
     menu.style.cssText = 'position:absolute;top:calc(100% + 4px);right:0;z-index:30;min-width:220px;max-height:60dvh;overflow:auto;padding:4px;display:flex;flex-direction:column;gap:2px;background:var(--surface,#fff);border:1px solid var(--line,#e3e8f4);border-radius:8px;box-shadow:var(--shadow,0 5px 16px #20376220)'
-    for (const w of s.workflows || []) {
+    const more = document.createElement('details')
+    more.innerHTML = '<summary style="cursor:pointer;padding:6px">单步命令</summary>'
+    for (const w of [...routes,...singles]) {
       const item = document.createElement('button')
       item.type = 'button'
       item.setAttribute('role','menuitem')
-      item.style.cssText = 'text-align:left;white-space:nowrap;justify-content:flex-start'
-      item.innerHTML = `<small>${esc(w.stage)} · ${esc(w.id)}</small>${esc(w.title)}`
+      item.style.cssText = 'width:100%;text-align:left;white-space:nowrap;justify-content:flex-start'
+      item.innerHTML = routes.includes(w)
+        ? `<b>${esc(w.title)}</b><small style="white-space:normal">${esc(w.scene)}</small>`
+        : `<small>${esc(w.stage)} · ${esc(w.id)}</small>${esc(w.title)}`
       item.onclick = async ev => {
         ev.stopPropagation()
         menu.remove()
         try {
-          await ctx.copy(buildCommand(w, owner?.code || '<编号>', s, null))
+          await ctx.copy(buildCommand(w, owner?.code || '<编号>', s))
           ctx.toast(`已复制 /sf ${w.id} ${owner?.code || '<编号>'} 指令`)
         } catch (err) { ctx.toast(err.message) }
       }
-      menu.append(item)
+      const group = routes.length && !routes.includes(w) ? more : menu
+      group.append(item)
     }
+    if (routes.length && singles.length) menu.append(more)
     host.append(menu)
     const closer = ev => { if (!menu.contains(ev.target)) { menu.remove(); document.removeEventListener('click',closer) } }
     setTimeout(() => document.addEventListener('click',closer))
@@ -1031,6 +1046,7 @@ export function mountSide(host, ctx, subject, path, {beforeStatusChange} = {}) {
   const subjectKinds = ['project','ir','sr','ar','issue']
   if (!subjectKinds.includes(subject?.type)) subject = items.find(x => x.type === 'project') || null
   const code = subject?.code
+  const {routes, singles} = docFlowsFor(s,subject)
   const project = scopeProject(s,subject)
   host.classList.add('sf-docs','sd-sidehost')
   const off = () => host.dataset.side === 'off'
@@ -1038,9 +1054,13 @@ export function mountSide(host, ctx, subject, path, {beforeStatusChange} = {}) {
   else delete host.dataset.side
   const stateMap = o => o?.type === 'issue' ? new Map([...states].map(([k,v]) => [k === 'paused' ? 'suspended' : k,v])) : states
   const flowsHtml = () => {
-    const ranked = recommend(s.workflows || [], subject, path ? filename(path) : '', path || '', s.files)
+    const ranked = recommend(singles, subject, path ? filename(path) : '', path || '', s.files)
     const topId = ranked[0]?.score ? ranked[0].w.id : ''
-    const flowHtml = ({w,why}) => `<div class="sd-flow${why.length ? ' rec' : ''}${w.id === topId ? ' top' : ''}"><button type="button" class="sd-flow-main" data-wf="${esc(w.id)}" title="复制 /sf ${esc(w.id)} ${esc(code || '')} 指令" ${code ? '' : 'disabled'}><span class="sd-flow-t">${esc(w.title)}${w.id === topId ? '<i>首选</i>' : ''}</span><small>${esc(w.stage)} · ${esc(w.id)}</small>${why.length ? `<span class="sd-why">${why.map(x => `<em>${esc(x)}</em>`).join('')}</span>` : ''}</button><button type="button" class="sd-flow-run" data-wfrun="${esc(w.id)}" title="在 OpenBitFun 执行" aria-label="在 OpenBitFun 执行：${esc(w.title)}" ${code ? '' : 'disabled'}>执行</button></div>`
+    const flowHtml = ({w,why=[]}) => `<div class="sd-flow${why.length ? ' rec' : ''}${w.id === topId ? ' top' : ''}"><button type="button" class="sd-flow-main" data-wf="${esc(w.id)}" title="复制 /sf ${esc(w.id)} ${esc(code || '')} 指令" ${code ? '' : 'disabled'}><span class="sd-flow-t">${esc(w.title)}${w.id === topId ? '<i>首选</i>' : ''}</span><small>${esc(w.scene || `${w.stage} · ${w.id}`)}</small>${why.length ? `<span class="sd-why">${why.map(x => `<em>${esc(x)}</em>`).join('')}</span>` : ''}</button><button type="button" class="sd-flow-run" data-wfrun="${esc(w.id)}" title="在 OpenBitFun 执行" aria-label="在 OpenBitFun 执行：${esc(w.title)}" ${code ? '' : 'disabled'}>执行</button></div>`
+    if (routes.length) {
+      const more = singles.length ? `<details><summary style="cursor:pointer;padding:6px">单步命令</summary>${ranked.map(flowHtml).join('')}</details>` : ''
+      return `<div class="sd-flows-h">组合流程 · 点击名称复制</div>${routes.map(w => flowHtml({w})).join('')}${more}`
+    }
     const recs = ranked.filter(r => r.why.length), others = ranked.filter(r => !r.why.length)
     return `${recs.length ? `<div class="sd-flows-h">推荐</div>${recs.map(flowHtml).join('')}<div class="sd-flows-h">全部工作流</div>` : ''}${others.map(flowHtml).join('') || (ranked.length ? '' : '<div class="sd-empty">暂无可用工作流</div>')}`
   }
@@ -1120,9 +1140,9 @@ export function mountSide(host, ctx, subject, path, {beforeStatusChange} = {}) {
         if (!off()) { paintBridge(); if (localStorage.getItem(TAB_KEY) === 'assets') assetsApi.reload() }
         return
       }
-      const w = (s.workflows || []).find(x => x.id === (btn.dataset.wf || btn.dataset.wfrun))
+      const w = [...routes,...singles].find(x => x.id === (btn.dataset.wf || btn.dataset.wfrun))
       if (!w || !code) return
-      if (btn.dataset.wf) return await ctx.copy(buildCommand(w,code,s,null))
+      if (btn.dataset.wf) return await ctx.copy(buildCommand(w,code,s))
       btn.disabled = true
       try { await sendBridge(ctx,w,code,subject); paintBridge() } finally { btn.disabled = false }
     } catch (err) { ctx.toast(err.message) }

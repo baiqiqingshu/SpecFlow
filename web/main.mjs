@@ -505,25 +505,18 @@ function settings(el,save) {
     toast('已保存个人提示词')
   })
 }
-export function buildCommand(w, key, s, context) {
+export function buildCommand(w, key, s) {
   const root = s.appRoot.replaceAll('\\','/').replace(/\/+$/,'')
-  const inputs = [].concat(w.inputs || []).join('、')
   const skill = /\/app$/.test(root) ? `${root.slice(0,-4)}/skills/sf/SKILL.md` : `${root}/.agents/skills/sf/SKILL.md`
-  const lines = [`/sf ${w.id} ${key}`,`读取 Skill：优先使用已安装的 sf 技能，未安装则读取 ${skill}`,
-    `执行 CLI 前，请在应用目录（${s.appRoot}）打开终端，使用系统已安装的 Node 20+ 与 Git。`,
-    '在同一终端执行 CLI：node ./cli.mjs list',
-    `规格仓：${s.root} · 分支：${s.branch}`,`输入：${inputs||'无'}；产出：${w.output||'无'}`,
-    `已有项目、AR 或问题单请运行 node ./cli.mjs context '${key.replaceAll("'","''")}'`]
-  if (context) {
-    const list = [
-      ...['indexes','rules','templates','documents'].flatMap(k=>context[k].map(f=>f.path)),
-      ...context.requirements.map(a=>`${a.code} ${a.title} · 未覆盖 AC：${a.uncovered.join('、')||'无'}`),
-      ...context.projects.flatMap(p=>p.repositories.map(r=>`${p.code}/${r.id} · ${r.root||r.state} · ${r.base} → ${r.branch}`))
-    ]
-    lines.push('上下文清单：项目索引、业务规则、模板、AR 文档、验收覆盖与关联仓库。',...list.map(x=>`- ${x}`))
-  }
-  lines.push('先核对仓库与分支，未经授权不推送、不部署。')
-  return lines.join('\n')
+  const code = /^[\p{L}\p{N}_-][\p{L}\p{N}_.@-]{0,99}$/u.test(key || '') ? key : '<编号>'
+  return [
+    `/sf ${w.id} ${code}`,
+    w.stage === '组合流程'
+      ? `优先读取当前版本 ${skill}，按门禁依次执行：${w.steps.join(' → ')}。`
+      : `使用已安装的 sf 技能，未安装则读取 ${skill}。`,
+    `CLI 目录：${root}；运行 node ./cli.mjs list，已有对象按需用 context 子命令读取上下文。`,
+    '先核对仓库与分支，未经授权不推送、不部署。'
+  ].join('\n')
 }
 // 左侧导航栏宽度拖动（追加式增强，双击手柄恢复默认）
 ;(() => {

@@ -55,7 +55,7 @@ copy('demo', 'demo')
 }
 
 mkdirSync(join(stage, 'docs'))
-for (const doc of ['安装与使用.md', 'contract.md', 'Agent部署说明书.md']) {
+for (const doc of ['安装与使用.md', 'contract.md', 'Agent部署说明书.md', '实施说明-0.8.5.md']) {
   if (existsSync(join(root, 'docs', doc))) copy(`docs/${doc}`, `docs/${doc}`)
   else warn(`缺少 docs/${doc}，已跳过`)
 }
@@ -72,6 +72,8 @@ writeFileSync(join(stage, 'README.txt'), `SpecFlow ${version} 快速开始（Win
 5. 命令行：node app\\cli.mjs list\r
 6. 内网使用 OpenBitFun/GenMate：见 docs\\Agent部署说明书.md 第 5.0 节「原生一键执行」。\r
    在本机宿主一次性授权并配置后，点「执行」就打开主对话区，左侧保留会话历史；无需粘贴指令或打开小应用。\r
+7. 在对话中输入 /sf help 查看帮助。以 AR123 为例，按需选择一种模式：\r
+   快速：/sf quick AR123    标准：/sf standard AR123    完整：/sf full AR123\r
 \r
 目录说明：app 编译产物；bridge Python 文件转接层；skills 内置技能；openbitfun OpenBitFun 小应用；\r
 demo 示例种子；docs 使用文档；data 运行后生成（升级时请保留）。\r

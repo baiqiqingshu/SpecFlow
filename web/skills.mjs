@@ -55,27 +55,34 @@ export function render(el, ctx) {
   const {s, copy, toast} = ctx
   const $ = id => el.querySelector('#' + id)
   const flows = s.workflows || []
+  const routes = flows.filter(w => w.stage === '组合流程')
+  const singles = flows.filter(w => w.stage !== '组合流程')
+  const titles = new Map(singles.map(w => [w.id, w.title]))
   const targets = KINDS.flatMap(([type]) => s.items.filter(i => i.type === type))
   const find = code => code ? targets.find(t => t.code === code) : undefined
-  let selected = [ctx.code, localStorage.getItem(TARGET_KEY)].find(find) || targets[0]?.code || ''
+  let selected = [ctx.code, localStorage.getItem(TARGET_KEY)].find(find) ||
+    (routes.length ? targets.find(t => t.type === 'ar')?.code : '') || targets[0]?.code || ''
   if (!workflow) workflow = localStorage.getItem(FLOW_KEY) || undefined
   const root = s.appRoot.replaceAll('\\','/').replace(/\/+$/,'')
-  el.innerHTML = `<div class="stack"><div class="intro"><h2>工作流指令助手</h2><div class="muted">选择目标和工作流，预览指令后复制，或发送到 OpenBitFun 执行。</div></div>
+  el.innerHTML = `<div class="stack"><div class="intro"><h2>工作流指令助手</h2><div class="muted">选择已有 AR 后可按场景使用组合流程。只做一步，或处理项目、问题单时，选择单步命令。</div></div>
     <details class="card"><summary>安装到 OpenBitFun</summary><div class="stack">
     <div class="row"><label>范围<select id="sfScope"><option value="--project">当前项目</option><option value="--global">全局</option></select></label>
     <label>方式<select id="sfMethod"><option>npx</option><option>离线 CMD</option></select></label>
     <label>操作<select id="sfAction"><option value="">安装</option><option value=" --check">检查环境</option><option value=" --update">备份并更新</option></select></label></div>
     <textarea id="sfLine" aria-label="安装命令" readonly rows="2"></textarea>
     <div class="row"><button id="sfCopy">复制命令</button><span role="status" id="sfStatus"></span></div>
-    <small id="sfHint"></small><small>自动检查 pptx-builder、uml-studio 和 webapp-testing 文件。安装后请在新会话验证 /sf，缺少可选技能不影响安装。</small></div></details>
-    <div class="split"><section class="card sk-flows"><div class="row sk-flows-h"><strong>工作流</strong><small>↑↓ 选择，回车复制</small></div><div id="flows" role="listbox" tabindex="0" aria-label="工作流列表"></div></section>
+    <small id="sfHint"></small><small>自动检查 pptx-builder、uml-studio 和 webapp-testing 文件。安装后请在新会话验证 /sf help，缺少可选技能不影响安装。</small></div></details>
+    <div class="split"><section class="card sk-flows"><div class="row sk-flows-h">
+      <select id="flowMode" aria-label="工作流类型"><option value="route">组合流程</option><option value="single">单步命令</option></select>
+      <small>↑↓ 选择，回车复制</small></div><div id="flows" role="listbox" tabindex="0" aria-label="工作流列表"></div></section>
     <div class="stack"><section class="card stack"><div class="sk-target">
       <div class="sk-target-h"><label id="targetLabel" for="target">目标（项目、AR 或问题单）</label><span id="targetKind" class="sk-kind"></span></div>
       <div class="sk-combo"><input id="target" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="targetList" aria-describedby="targetFoot" autocomplete="off" spellcheck="false" placeholder="${targets.length ? '输入编号或标题，检索项目、AR、问题单' : '暂无项目、AR 或问题单'}">
         <button type="button" id="targetToggle" class="sk-combo-btn" tabindex="-1" aria-label="展开目标列表" aria-controls="targetList" aria-expanded="false">${chevron}</button>
         <div class="sk-pop" id="targetPop" hidden><div id="targetList" role="listbox" aria-labelledby="targetLabel"></div><div class="sk-pop-foot" id="targetFoot" aria-live="polite"></div></div></div></div>
     <div id="description"></div><textarea id="command" aria-label="指令预览" rows="10" readonly></textarea>
-    <div class="row"><button id="copy" class="primary">复制指令</button><button id="run">在 OpenBitFun 执行</button><button id="select">全选</button><button id="preview">预览上下文</button><button id="opendoc" type="button">打开</button></div></section>
+    <div class="row"><button id="copy" class="primary">复制指令</button><button id="run">在 OpenBitFun 执行</button><button id="select">全选</button><button id="preview">预览上下文</button><button id="opendoc" type="button">打开</button></div>
+    <small>上下文仅供本地预览，不会附加到复制或发送的指令中。Agent 按需通过 CLI 的 context 子命令获取。</small></section>
     <div id="context" class="stack" aria-live="polite"></div></div></div></div>`
 
   // —— 安装命令 ——
@@ -95,7 +102,7 @@ export function render(el, ctx) {
 
   const input = $('target'), toggle = $('targetToggle'), pop = $('targetPop'), box = $('targetList'), foot = $('targetFoot')
   const command = $('command'), panel = $('context'), list = $('flows')
-  let context, revision = 0
+  let revision = 0
   const subject = () => find(selected)
 
   // —— 目标组合框 ——
@@ -159,7 +166,7 @@ export function render(el, ctx) {
     restore()
     if (document.activeElement === input) input.select() // 选中后再键入即重新检索
     paintKind()
-    if (changed) { revision++; context = null; panel.replaceChildren(); paintFlows(true) }
+    if (changed) { revision++; panel.replaceChildren(); paintFlows(true, mode.disabled ? undefined : mode.value) }
     update()
   }
   input.onfocus = () => { selectAll = true; openList() }
@@ -205,10 +212,26 @@ export function render(el, ctx) {
   }
 
   // —— 工作流列表与指令 ——
-  function paintFlows(pick) {
-    const rows = recommend(flows, subject(), '', '', s.files) // 与右侧栏同一套推荐（问题单含六段进度与状态加分）
-    if (pick && rows[0]?.score) workflow = rows[0].w.id
-    else if (!flows.some(f => f.id === workflow)) workflow = rows[0]?.w.id
+  const mode = $('flowMode')
+  const canCombine = () => subject()?.type === 'ar' && routes.length > 0
+  const currentFlow = () => (canCombine() && mode.value === 'route' ? routes : singles).find(w => w.id === workflow)
+  mode.onchange = () => {
+    paintFlows(true, mode.value)
+    if (workflow) localStorage.setItem(FLOW_KEY, workflow)
+    update()
+  }
+  function paintFlows(pick, requested) {
+    mode.disabled = !canCombine()
+    mode.value = mode.disabled ? 'single' : requested || (!pick && titles.has(workflow) ? 'single' : 'route')
+    list.removeAttribute('aria-activedescendant')
+    if (mode.value === 'route') {
+      if (!currentFlow()) workflow = routes[0].id
+      list.innerHTML = routes.map(w => `<div role="option" id="wf-${esc(w.id)}" data-id="${esc(w.id)}" aria-selected="${w.id === workflow}">
+        <span class="sk-t">${esc(w.title)}</span><small>${esc(w.scene)}</small></div>`).join('')
+      return
+    }
+    const rows = recommend(singles, subject(), '', '', s.files)
+    if ((pick && rows[0]?.score) || !currentFlow()) workflow = rows[0]?.w.id
     list.innerHTML = rows.map(({w, why}, i) => `<div role="option" id="wf-${esc(w.id)}" data-id="${esc(w.id)}" aria-selected="${w.id === workflow}"${why.length ? ' class="rec"' : ''}><span class="sk-t">${esc(w.title)}${why.length ? `<i>${i === 0 ? '首选' : '推荐'}</i>` : ''}</span><small>${esc(w.stage)} · ${esc(w.id)}</small>${why.length ? `<span class="sk-why">${why.map(x => `<em>${esc(x)}</em>`).join('')}</span>` : ''}</div>`).join('') || '<div class="muted">暂无可用工作流</div>'
   }
   function pickFlow(id) {
@@ -217,19 +240,21 @@ export function render(el, ctx) {
     update()
   }
   function update() {
-    const w = flows.find(f => f.id === workflow) || flows[0]
+    const w = currentFlow()
     const t = subject(), id = t?.code || ''
     $('copy').disabled = $('run').disabled = !id || !w
     $('preview').disabled = $('opendoc').disabled = !t
-    if (!w) { command.value = '暂无可用工作流'; return }
+    if (!w) { $('description').replaceChildren(); command.value = '暂无可用工作流'; return }
     for (const o of list.children) {
       const on = o.dataset.id === w.id
       o.setAttribute('aria-selected', on)
       if (on) { list.setAttribute('aria-activedescendant', o.id); o.scrollIntoView({block:'nearest'}) }
     }
     const inputs = [].concat(w.inputs || []).join('、')
-    $('description').innerHTML = `<h2>${esc(w.title)}</h2><div class="muted">输入：${esc(inputs)}<br>产出：${esc(w.output)}</div>`
-    command.value = buildCommand(w, id || '<编号>', s, context)
+    $('description').innerHTML = mode.value === 'route'
+      ? `<h2>${esc(w.title)} · 组合流程</h2><div class="muted">${esc(w.scene)}<br>步骤：${esc(w.steps.map(id => titles.get(id) || id).join(' → '))}</div>`
+      : `<h2>${esc(w.title)}</h2><div class="muted">输入：${esc(inputs || '—')}<br>产出：${esc(w.output || '—')}</div>`
+    command.value = buildCommand(w, id || '<编号>', s)
   }
   list.onclick = e => {
     const o = e.target.closest('[role=option]')
@@ -244,7 +269,7 @@ export function render(el, ctx) {
   }
   $('copy').onclick = () => copy(command.value)
   $('run').onclick = async () => {
-    const t = subject(), w = flows.find(f => f.id === workflow) || flows[0]
+    const t = subject(), w = currentFlow()
     if (!t || !w) { toast('请先选择目标和工作流'); return }
     $('run').disabled = true
     try { await sendBridge(ctx, w, t.code, t, command.value) } catch (e) { toast(e.message) }
@@ -262,10 +287,8 @@ export function render(el, ctx) {
     const request = ++revision, code = t.code
     panel.textContent = '正在读取上下文…'
     try {
-      const result = await ctx.api('context', {code})
+      const context = await ctx.api('context', {code})
       if (request !== revision || !el.isConnected) return
-      context = result
-      update()
       panel.innerHTML = `<details class="card" open><summary>上下文 · ${esc(code)}</summary>${pre(JSON.stringify(context, null, 2))}</details>`
       for (const project of context.projects || []) for (const repo of project.repositories || []) {
         const form = document.createElement('form')

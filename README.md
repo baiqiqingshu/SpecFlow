@@ -11,6 +11,16 @@
 
 详见 [安装与使用](docs/安装与使用.md) · [数据和接口](docs/contract.md) · [开发交接](docs/开发交接.md)。
 
+## 用一条指令推进需求
+
+在加载新版 `sf` 的 Agent 会话输入 `/sf help`，或在工作台「帮助」查看路线。已有 AR 可直接选一条（把 AR123 换成实际编号）：
+
+- `/sf quick AR123`：小改动，核实范围后实现、验证并总结。
+- `/sf standard AR123`：日常需求，含设计、用例和代码评审。
+- `/sf full AR123`：复杂需求，增加访谈、规范核对、演示、对账和规范回写，按需使用内网工具。
+
+只做一步仍可用 `/sf design AR123` 等原命令。组合不代表授权写入、发布或部署。旧安装需更新技能并重新打开会话。详见 [路线与内网提示词说明](docs/实施说明-0.8.5.md)。
+
 ## 架构
 
 - `server.mjs`：本机 HTTP 服务（默认 `127.0.0.1:42731`，端口取 `SPECFLOW_PORT` 或 `config.json`），`POST /api` 分发到 `core/dispatch.mjs`；`/bridge/*` 为 OpenBitFun 桥接；`/sf-install.tgz` 提供技能安装包。

@@ -127,8 +127,7 @@
         "stage":  "交付",
         "inputs":  [
                        "requirement.md",
-                       "design.md",
-                       "delivery.md"
+                       "design.md"
                    ],
         "output":  "delivery.md"
     },
@@ -191,5 +190,32 @@
                        "delivery.md"
                    ],
         "output":  ""
+    },
+    {
+        "id": "quick",
+        "title": "快速",
+        "stage": "组合流程",
+        "scene": "范围明确、风险低的小改动或缺陷修复",
+        "steps": ["refine", "implement", "test", "delivery"],
+        "inputs": ["requirement.md"],
+        "output": "delivery.md"
+    },
+    {
+        "id": "standard",
+        "title": "标准",
+        "stage": "组合流程",
+        "scene": "需要设计、用例和代码评审的常规需求",
+        "steps": ["refine", "design", "cases", "implement", "review", "test", "delivery"],
+        "inputs": ["requirement.md"],
+        "output": "delivery.md"
+    },
+    {
+        "id": "full",
+        "title": "完整",
+        "stage": "组合流程",
+        "scene": "跨模块、复杂或严格项目，需要全过程评审、对账与规范沉淀",
+        "steps": ["interview", "spec-check", "refine", "ppt", "design", "cases", "implement", "review", "reconcile", "test", "delivery", "spec-update"],
+        "inputs": ["requirement.md"],
+        "output": "delivery.md"
     }
 ]
